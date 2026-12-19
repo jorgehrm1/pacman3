@@ -55,6 +55,71 @@ function windy(mat, k, mode) {
   mat.customProgramCacheKey = () => 'wind-' + mode + k;
 }
 
+// ------------------------------------------------------------ Musgo y humedad en la base de troncos y raíces (por altura local)
+function mossyBase(mat, h) {
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = 'varying vec3 vObjP;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vObjP = position;');
+    s.fragmentShader = 'varying vec3 vObjP;\n' + s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      float mn = fract(sin(dot(floor(vObjP * 9.0), vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+      float sideM = 0.55 + 0.45 * sin(atan(vObjP.z, vObjP.x) * 3.0 + vObjP.y * 4.0);
+      float mh = 1.0 - smoothstep(0.1, ${h.toFixed(2)}, vObjP.y);
+      float mm = clamp(mh * sideM * (0.7 + 0.6 * mn), 0.0, 1.0);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.16, 0.085) * (0.75 + 0.5 * mn), mm * 0.85);
+      diffuseColor.rgb *= 1.0 - 0.4 * (1.0 - smoothstep(0.0, ${(h * 0.4).toFixed(2)}, vObjP.y));`);
+  };
+  mat.customProgramCacheKey = () => 'moss' + h;
+}
+// raíz serpenteante semienterrada a lo largo de +x, con ramificación y grosor decreciente
+function rootGeo(seed) {
+  const r = mulberry(seed), parts = [];
+  const tube = (pts, r0, seg) => {
+    const c = new THREE.CatmullRomCurve3(pts), g = new THREE.TubeGeometry(c, seg, r0, 7, false), p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) { const t = Math.floor(i / 8) / seg, cp = c.getPointAt(t), k = 1 - 0.8 * t;
+      p.setXYZ(i, cp.x + (p.getX(i) - cp.x) * k, cp.y + (p.getY(i) - cp.y) * k * 0.75, cp.z + (p.getZ(i) - cp.z) * k); }
+    g.computeVertexNormals(); parts.push(g); return c;
+  };
+  const pts = []; let z = 0;
+  for (let i = 0; i <= 6; i++) { z += (r() - 0.5) * 0.35; pts.push(new V3(i * 0.55, 0.06 + (i ? (r() - 0.6) * 0.07 : 0.06), z)); }
+  const main = tube(pts, 0.075 + r() * 0.03, 26);
+  for (let b = 0; b < 2; b++) { const t0 = 0.2 + r() * 0.4, s = main.getPointAt(t0), sd = r() < 0.5 ? -1 : 1, q2 = [s.clone()];
+    for (let i = 1; i <= 3; i++) q2.push(new V3(s.x + i * 0.35, 0.03 + (r() - 0.6) * 0.04, s.z + sd * i * 0.22 + (r() - 0.5) * 0.1));
+    tube(q2, 0.035, 12); }
+  return mergeGeometries(parts.map((g) => g.toNonIndexed()));
+}
+// ramas secas tiradas
+function sticksGeo() {
+  const r = mulberry(77), parts = [];
+  for (let i = 0; i < 6; i++) { const L = 0.3 + r() * 0.7, g = new THREE.CylinderGeometry(0.008 + r() * 0.01, 0.012 + r() * 0.012, L, 5); g.rotateZ(Math.PI / 2 + (r() - 0.5) * 0.15); g.rotateY(r() * 6.28); g.translate((r() - 0.5) * 1.2, 0.015, (r() - 0.5) * 1.2); parts.push(g.toNonIndexed()); }
+  return mergeGeometries(parts);
+}
+// hojas muertas, semillas y ramitas pintadas en una tarjeta de suelo
+let _litT = null;
+function litterTex() {
+  if (_litT) return _litT;
+  const S = 512, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), r = mulberry(5);
+  const cols = ['#5a3e24', '#6e4a28', '#7a5a30', '#4a3420', '#3a2a1a', '#806838', '#5a5030', '#2e2418'];
+  for (let i = 0; i < 260; i++) {
+    const a = r() * 6.28, d = Math.sqrt(r()) * S * 0.46, x = S / 2 + Math.cos(a) * d, y = S / 2 + Math.sin(a) * d, L = 10 + r() * 22;
+    g.save(); g.translate(x, y); g.rotate(r() * 6.28);
+    g.fillStyle = cols[(r() * cols.length) | 0]; g.beginPath(); g.moveTo(-L, 0); g.quadraticCurveTo(0, -L * (0.35 + r() * 0.2), L, 0); g.quadraticCurveTo(0, L * (0.35 + r() * 0.2), -L, 0); g.fill();
+    g.strokeStyle = 'rgba(20,14,8,0.6)'; g.lineWidth = 1; g.beginPath(); g.moveTo(-L, 0); g.lineTo(L * 1.15, 0); g.stroke();
+    if (r() < 0.4) { g.fillStyle = 'rgba(0,0,0,0.25)'; g.beginPath(); g.arc((r() - 0.5) * L, (r() - 0.5) * 4, 2 + r() * 4, 0, 7); g.fill(); }
+    g.restore();
+  }
+  for (let i = 0; i < 18; i++) { g.strokeStyle = '#3a2c1e'; g.lineWidth = 1.5 + r() * 2; const x = S * (0.15 + r() * 0.7), y = S * (0.15 + r() * 0.7), a = r() * 6.28, L = 20 + r() * 50; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * L, y + Math.sin(a) * L); g.stroke(); }
+  _litT = new THREE.CanvasTexture(c); _litT.colorSpace = THREE.SRGBColorSpace; _litT.anisotropy = 4;
+  return _litT;
+}
+// sombra de contacto radial (oclusión ambiental falsa)
+let _aoT = null;
+function aoTex() {
+  if (_aoT) return _aoT;
+  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, '#fff'); gr.addColorStop(0.35, '#b0b0b0'); gr.addColorStop(1, '#000');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128); _aoT = new THREE.CanvasTexture(c);
+  return _aoT;
+}
+
 // ------------------------------------------------------------ Geometrías de follaje
 // Constructor manual de tarjetas: posición, normal "esférica" (luz suave de copa) y UV
 class CardBuilder {
@@ -334,7 +399,8 @@ export function buildCamino(ctx) {
   const tp = tg.attributes.position, tuv = tg.attributes.uv, tcol = [];
   const groundH = (x, z) => {
     const dr = Math.abs(x - roadX(z));
-    let h = (n2(x * 0.35, z * 0.35) - 0.5) * 0.22 * sstep(3.5, 8, dr);
+    let h = ((n2(x * 0.35, z * 0.35) - 0.5) * 0.32 + (n2(x * 1.3 + 7, z * 1.3) - 0.5) * 0.08) * sstep(3.5, 8, dr);
+    if (z > -128) h += 0.3 * sstep(2.9, 4.3, dr) * (1 - 0.55 * sstep(5, 10, dr)) * (0.7 + 0.6 * n2(z * 0.2, 3)); // bordes del camino hundido
     const ax = Math.abs(x);
     if (ax > 44) h += (ax - 44) * 0.4 + n2(x * 0.08, z * 0.08) * 3 * sstep(44, 60, ax);
     const rd = Math.abs(z - riverZ(x)); h -= 1.0 * sstep(4.6, 2.6, rd);
@@ -345,12 +411,26 @@ export function buildCamino(ctx) {
     tp.setY(i, groundH(x, z));
     tuv.setXY(i, x / 3.2, z / 3.2);
     const dr = Math.abs(x - roadX(z)), k = 0.75 + n2(x * 0.15, z * 0.15) * 0.4, wet = sstep(4.8, 3.2, Math.abs(z - riverZ(x)));
-    tcol.push(k * (1 - wet * 0.45), k * (1 - wet * 0.35), k * (1 - wet * 0.3));
-    void dr;
+    const mud = sstep(2.6, 3.4, dr) * sstep(5.5, 3.6, dr) * (z > -128 ? 1 : 0);
+    const r0 = k * (1 - wet * 0.45), g0 = k * (1 - wet * 0.35), b0 = k * (1 - wet * 0.3);
+    tcol.push(r0 * (1 - mud * 0.38), g0 * (1 - mud * 0.45), b0 * (1 - mud * 0.5));
   }
   tg.setAttribute('color', new THREE.Float32BufferAttribute(tcol, 3));
   tg.computeVertexNormals();
   const terrainMat = pbr('forest', q, 1, 1, { vertexColors: true, normalScale: new THREE.Vector2(1.4, 1.4) });
+  terrainMat.onBeforeCompile = (sh0) => {
+    sh0.fragmentShader = sh0.fragmentShader.replace('#include <map_fragment>', `#ifdef USE_MAP
+      vec4 t1 = texture2D(map, vMapUv);
+      vec2 uv2 = mat2(0.8, -0.6, 0.6, 0.8) * vMapUv * 0.43 + vec2(0.37, 0.71);
+      vec4 t2 = texture2D(map, uv2);
+      float bn = texture2D(map, vMapUv * 0.061 + 0.3).g;
+      float bl = smoothstep(0.38, 0.62, bn + (t1.g - t2.g) * 0.6);
+      vec4 sampledDiffuseColor = mix(t1, t2, bl);
+      sampledDiffuseColor.rgb *= 0.8 + 0.4 * texture2D(map, vMapUv * 0.013).g;
+      diffuseColor *= sampledDiffuseColor;
+    #endif`);
+  };
+  terrainMat.customProgramCacheKey = () => 'terrain-at';
   const terrain = new THREE.Mesh(tg, terrainMat); terrain.receiveShadow = true; scene.add(terrain);
 
   // ---------------- camino de terracería (cinta con bordes difuminados)
@@ -422,8 +502,9 @@ export function buildCamino(ctx) {
   // materiales del bosque
   const barkMat = pbr('pinebark', q, 1, 1, { color: 0x8a7a6a, normalScale: new THREE.Vector2(2, 2) });
   const oakBark = pbr('bark', q, 1, 1, { color: 0x9a9080 });
-  const needleMat = new THREE.MeshStandardMaterial({ map: needleTex(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.85, color: 0x9ab0a0 });
-  const leafMat = new THREE.MeshStandardMaterial({ map: leafTex(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.8, color: 0xa0b098 });
+  mossyBase(barkMat, 1.3); mossyBase(oakBark, 1.8);
+  const needleMat = new THREE.MeshStandardMaterial({ map: needleTex(), alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.85, color: 0x96a29a });
+  const leafMat = new THREE.MeshStandardMaterial({ map: leafTex(), alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.8, color: 0x9aa092 });
   windy(needleMat, 0.25, 'tree'); windy(leafMat, 0.35, 'tree');
   const pines = [pineGeo(11, 15), pineGeo(23, 18), pineGeo(37, 12.5), pineGeo(41, 16)];
   const cyp = pineGeo(55, 10, true);
@@ -445,6 +526,41 @@ export function buildCamino(ctx) {
   kind('rock', [{ geo: rockGeo(7), mat: rockMat, cast: true }]);
   kind('rock2', [{ geo: rockGeo(19), mat: rockMat, cast: true }]);
 
+  const rootMat = pbr('bark', q, 1, 1, { color: 0x3e3228 }); mossyBase(rootMat, 0.25);
+  [rootGeo(3), rootGeo(17), rootGeo(29)].forEach((g, i) => kind('root' + i, [{ geo: g, mat: rootMat, cast: true }]));
+  const litterMat = new THREE.MeshStandardMaterial({ map: litterTex(), alphaTest: 0.5, roughness: 0.92, color: 0xb0a898, polygonOffset: true, polygonOffsetFactor: -1 });
+  const litG = new THREE.PlaneGeometry(1.6, 1.6); litG.rotateX(-Math.PI / 2);
+  kind('litter', [{ geo: litG, mat: litterMat }]);
+  kind('sticks', [{ geo: sticksGeo(), mat: oakBark, cast: true }]);
+  const aoMat = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: aoTex(), transparent: true, opacity: 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
+  const aoG = new THREE.PlaneGeometry(1, 1); aoG.rotateX(-Math.PI / 2);
+  kind('ao', [{ geo: aoG, mat: aoMat }]);
+  const ao = (x, z, r) => place('ao', x, groundH(x, z) + 0.035, z, rng() * 6, r * 2, 1);
+  const litC = () => { const k = 0.75 + rng() * 0.35; return new THREE.Color(k, k * (0.9 + rng() * 0.12), k * (0.8 + rng() * 0.1)); };
+
+  // raíces que cruzan el camino (cada lado, hacia el centro) — sólo en la terracería
+  for (let z = 200; z > -124; z -= 2.6) {
+    if (Math.abs(z - Z.river) < 7 || Math.abs(z - Z.car) < 6) continue;
+    if (rng() > 0.42) continue;
+    const side = rng() < 0.5 ? -1 : 1, cx = roadX(z), d = 4.2 + rng() * 1.6, x0 = cx + side * d;
+    if (isClear(x0, z) && Math.abs(x0 - cx) > 4.4) { /* zona despejada: igual se permite si es borde */ }
+    const ry = (side < 0 ? 0 : Math.PI) + (rng() - 0.5) * 0.7;
+    place('root' + ((rng() * 3) | 0), x0, groundH(x0, z) - 0.05, z, ry, 0.8 + rng() * 0.6, 1);
+    ao(x0 - side * 0.6, z, 0.9);
+  }
+  // hojarasca y ramas en el bosque y sobre el camino
+  for (let z = 204; z >= -212; z -= LOW ? 2.6 : 1.7) {
+    const cx = roadX(z);
+    for (let x = -42; x <= 42; x += LOW ? 2.6 : 1.7) {
+      const px = x + (rng() - 0.5) * 1.7, pz = z + (rng() - 0.5) * 1.7, dr = Math.abs(px - cx);
+      if (Math.abs(pz - riverZ(px)) < 3.5) continue;
+      if (pz < -128 && Math.abs(px - RX_T) < 22) continue;
+      const pr = dr < 3 ? 0.07 : dr < 5 ? 0.28 : 0.42;
+      if (rng() < pr && !(dr > 4.4 && isClear(px, pz) && dr > 9)) place('litter', px, (dr < 3 ? 0.03 : groundH(px, pz) + 0.02), pz, rng() * 6.28, 0.7 + rng() * 0.8, 1, litC());
+      if (rng() < (dr < 3 ? 0.012 : 0.05)) place('sticks', px, groundH(px, pz) + 0.01, pz, rng() * 6.28, 0.7 + rng() * 0.6, 1);
+    }
+  }
+
   // árboles
   const step = LOW ? 4.6 : 3.7;
   const colliders = [];
@@ -457,7 +573,10 @@ export function buildCamino(ctx) {
     const oakZone = n2(px * 0.03 + 10, pz * 0.03) > 0.3 || rng() < 0.3;
     const s = 0.8 + rng() * 0.5;
     const key = oakZone ? 'oak' + ((rng() * 4) | 0) : 'pine' + ((rng() * 4) | 0);
-    place(key, px, -0.05, pz, rng() * 6.28, s, s * (0.9 + rng() * 0.25));
+    const gy = groundH(px, pz);
+    place(key, px, gy - 0.05, pz, rng() * 6.28, s, s * (0.9 + rng() * 0.25));
+    ao(px, pz, (oakZone ? 1.9 : 1.4) * s);
+    if (oakZone && dr < 16) for (let k = 0, n = 2 + ((rng() * 3) | 0); k < n; k++) { const a = rng() * 6.28; place('root' + ((rng() * 3) | 0), px + Math.cos(a) * 0.25 * s, gy - 0.06, pz - Math.sin(a) * 0.25 * s, a, 0.45 * s, 1.2); }
     if (Math.abs(px) < BW) colliders.push([px, pz, oakZone ? 0.42 * s : 0.3 * s]);
   }
   // cipreses y árboles secos dentro del cementerio
@@ -479,9 +598,9 @@ export function buildCamino(ctx) {
       const nearRoad = sstep(9, 3, dr), pr = 0.08 + nearRoad * 0.75 + (rz < 6 ? 0.5 : 0);
       if (rng() < pr * (LOW ? 0.6 : 1)) {
         const dry = rng() < 0.3 ? 0.85 : 1;
-        place(rz < 5.5 ? 'reed' : 'grass', px, 0, pz, rng() * 6.28, 0.8 + rng() * 0.6, 0.7 + rng() * 0.8, new THREE.Color(dry, 1, dry * 0.9));
-      } else if (dr > 6 && rng() < 0.1 && !isClear(px, pz)) place('fern', px, 0, pz, rng() * 6.28, 0.8 + rng() * 0.7);
-      else if (rng() < 0.012) place(rng() < 0.5 ? 'rock' : 'rock2', px, 0, pz, rng() * 6, 0.25 + rng() * 0.5, 0.25 + rng() * 0.4, null, 0.4);
+        place(rz < 5.5 ? 'reed' : 'grass', px, groundH(px, pz), pz, rng() * 6.28, 0.8 + rng() * 0.6, 0.7 + rng() * 0.8, new THREE.Color(dry, 1, dry * 0.9));
+      } else if (dr > 6 && rng() < 0.1 && !isClear(px, pz)) place('fern', px, groundH(px, pz), pz, rng() * 6.28, 0.8 + rng() * 0.7);
+      else if (rng() < 0.02) { const rs = 0.25 + rng() * 0.5; place(rng() < 0.5 ? 'rock' : 'rock2', px, groundH(px, pz) - 0.04, pz, rng() * 6, rs, 0.25 + rng() * 0.4, null, 0.4); ao(px, pz, rs * 1.3); }
     }
   }
   // piedras del río
@@ -889,7 +1008,7 @@ export function buildCamino(ctx) {
     story: true, roadX, townGate: Z.gate,
     surface: 'mud', ambient: 'forest', reverb: 0.18, rain: false, lightning: false, moon: true, moonI: 0.42, moonShadow: !LOW,
     moonDir: skyMat.uniforms.uMoon.value.clone(),
-    fog: { color: FOG, density: 0.028 }, exposure: 1.2, hemi: 0.16, ceiling: null,
+    fog: { color: FOG, density: 0.028 }, exposure: 1.2, hemi: 0.16, saturation: 0.82, ceiling: null,
     bounds: { minX: -BW, maxX: BW, minZ: -215, maxZ: 205 },
     spawn: { x: roadX(Z.car - 5.5) - 0.8, z: Z.car - 5.5, yaw: Math.PI - 0.3 },
     sanctuaries, fixtures, graves,

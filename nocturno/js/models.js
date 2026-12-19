@@ -715,14 +715,108 @@ export function makeFist() { // mano cerrada: palma y dedos doblados
   return g;
 }
 
+// Mano realista en primera persona: palma, falanges, uñas, muñeca y manga.
+// pose 'grip': empuña un mango a lo largo de z (dedos alrededor, palma en +x)
+// pose 'phone': sostiene el celular por detrás (pantalla en +z), dedos sobre el borde derecho, pulgar al izquierdo
+let _skinV = null;
+function skinMats() {
+  if (_skinV) return _skinV;
+  const t = getTex('skin', 'high');
+  const nm = t.normalMap.clone(); nm.repeat.set(5, 5); nm.needsUpdate = true;
+  const skin = new THREE.MeshPhysicalMaterial({ color: 0x9a6c54, roughness: 0.58, normalMap: nm, normalScale: new THREE.Vector2(0.35, 0.35), sheen: 0.35, sheenColor: new THREE.Color(0xd09070), sheenRoughness: 0.55, emissive: 0x140603 });
+  const nail = new THREE.MeshStandardMaterial({ color: 0xb89482, roughness: 0.3 });
+  const dirt = new THREE.MeshStandardMaterial({ color: 0x4a3a2c, roughness: 0.95, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  _skinV = { skin, nail, dirt };
+  return _skinV;
+}
+export function makeHand(pose = 'grip', left = false) {
+  const S = skinMats(), M = MATS, g = new THREE.Group();
+  const V = THREE.Vector3, up = new V(0, 1, 0);
+  const sph = (p, r, m = S.skin) => { const x = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), m); x.position.copy(p); g.add(x); return x; };
+  const seg = (a, b, r0, r1, m = S.skin) => {
+    const d = new V().subVectors(b, a), len = d.length();
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, len, 12, 1, true), m);
+    c.position.copy(a).addScaledVector(d, 0.5); c.quaternion.setFromUnitVectors(up, d.normalize()); g.add(c); return c;
+  };
+  const finger = (pts, r) => { // cadena de falanges con nudillos redondeados y uña
+    for (let i = 0; i < pts.length - 1; i++) { const r0 = r * (1 - i * 0.1), r1 = r * (1 - (i + 1) * 0.1); seg(pts[i], pts[i + 1], r0, r1); sph(pts[i], r0 * (i ? 1.02 : 1.08)); }
+    const tip = pts[pts.length - 1], prev = pts[pts.length - 2], rt = r * (1 - (pts.length - 1) * 0.1);
+    sph(tip, rt);
+    const dir = new V().subVectors(tip, prev).normalize();
+    const nl = new THREE.Mesh(new THREE.SphereGeometry(rt * 0.85, 10, 6), S.nail); nl.scale.set(1, 0.35, 1.25);
+    nl.position.copy(tip).addScaledVector(dir, -rt * 0.55); nl.userData.dir = dir; g.add(nl);
+    return nl;
+  };
+  const ell = (p, sx, sy, sz, rot, m = S.skin) => { const e = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), m); e.scale.set(sx, sy, sz); e.position.copy(p); e.rotation.copy(rot); g.add(e); return e; };
+  if (pose === 'grip') {
+    const R = 0.026;
+    const zs = [0.026, 0.048, 0.069, 0.089], rs = [0.0092, 0.0095, 0.009, 0.0078];
+    zs.forEach((z, k) => {
+      const a0 = 1.15, span = k === 3 ? 3.0 : 3.5, n = 3;
+      const pts = []; for (let i = 0; i <= n; i++) { const a = a0 + (span * i) / n, rr = R + (i === 0 ? 0.004 : 0); pts.push(new V(Math.cos(a) * rr, Math.sin(a) * rr, z)); }
+      const nl = finger(pts, rs[k]); nl.lookAt(nl.position.clone().add(new V(Math.cos(a0 + span), Math.sin(a0 + span), 0)));
+    });
+    // palma y dorso
+    ell(new V(0.032, -0.006, 0.057), 0.02, 0.05, 0.05, new THREE.Euler(0, 0, -0.32));
+    ell(new V(0.024, 0.02, 0.057), 0.016, 0.022, 0.05, new THREE.Euler(0, 0, 0.6));
+    // pulgar por encima de los dedos
+    finger([new V(0.03, -0.02, 0.012), new V(0.02, -0.036, -0.004), new V(0.0, -0.038, 0.004), new V(-0.016, -0.03, 0.014)], 0.0115);
+    // muñeca y antebrazo
+    const w0 = new V(0.04, -0.05, 0.07), w1 = new V(0.055, -0.17, 0.155), w2 = new V(0.075, -0.3, 0.245);
+    seg(w0, w1, 0.027, 0.03); sph(w0, 0.027); sph(w1, 0.03);
+    seg(w1, w2, 0.034, 0.038, M.jacket);
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.009, 8, 18), M.jacket); cuff.position.copy(w1).lerp(w2, 0.04); cuff.quaternion.setFromUnitVectors(new V(0, 0, 1), new V().subVectors(w2, w1).normalize()); g.add(cuff);
+    for (let i = 0; i < 5; i++) { const d = new THREE.Mesh(new THREE.CircleGeometry(0.006 + Math.random() * 0.01, 8), S.dirt); d.position.set(0.046, -0.02 + Math.random() * 0.03, 0.035 + Math.random() * 0.045); d.rotation.y = Math.PI / 2; g.add(d); }
+  } else {
+    const ys = [-0.012, -0.034, -0.056, -0.076], rs = [0.009, 0.0093, 0.0088, 0.0075];
+    ys.forEach((y, k) => {
+      const reach = k === 3 ? 0.85 : 1;
+      finger([new V(0.026, y, -0.025), new V(0.047, y, -0.017), new V(0.051, y + 0.002, 0.0), new V(0.051 - 0.012 * reach, y + 0.003, 0.012 * reach)], rs[k]);
+    });
+    ell(new V(0.0, -0.045, -0.024), 0.048, 0.045, 0.016, new THREE.Euler(0, 0, 0.12)); // palma por detrás del teléfono
+    finger([new V(-0.03, -0.075, -0.016), new V(-0.046, -0.058, -0.004), new V(-0.05, -0.033, 0.007), new V(-0.043, -0.012, 0.014)], 0.0115);
+    ell(new V(-0.028, -0.07, -0.014), 0.022, 0.026, 0.017, new THREE.Euler(0, 0, 0.7));
+    const w0 = new V(0.005, -0.085, -0.03), w1 = new V(0.04, -0.2, 0.03), w2 = new V(0.08, -0.33, 0.1);
+    seg(w0, w1, 0.027, 0.03); sph(w0, 0.028); sph(w1, 0.03);
+    seg(w1, w2, 0.034, 0.039, M.jacket);
+    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.009, 8, 18), M.jacket); cuff.position.copy(w1).lerp(w2, 0.04); cuff.quaternion.setFromUnitVectors(new V(0, 0, 1), new V().subVectors(w2, w1).normalize()); g.add(cuff);
+    for (let i = 0; i < 4; i++) { const d = new THREE.Mesh(new THREE.CircleGeometry(0.006 + Math.random() * 0.01, 8), S.dirt); d.position.set(-0.01 + Math.random() * 0.03, -0.06 + Math.random() * 0.03, -0.041); d.rotation.y = Math.PI; g.add(d); }
+  }
+  if (left) g.scale.x = -1;
+  g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; o.renderOrder = 2; } });
+  return g;
+}
+
+// hoja de acero gastado con óxido en manchas, filo brillante y suciedad cerca del mango (UV = coordenadas de la forma)
+let _bladeM = null;
+function bladeMat() {
+  if (_bladeM) return _bladeM;
+  const W = 512, H = 96, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const c = cv.getContext('2d'), rc = document.createElement('canvas'); rc.width = W; rc.height = H; const r = rc.getContext('2d');
+  const gr = c.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#7d7c78'); gr.addColorStop(0.5, '#a3a19b'); gr.addColorStop(0.82, '#c9c6be'); gr.addColorStop(1, '#efece4');
+  c.fillStyle = gr; c.fillRect(0, 0, W, H);
+  for (let i = 0; i < 900; i++) { c.strokeStyle = `rgba(${Math.random() < 0.5 ? '255,255,255' : '40,40,40'},${0.04 + Math.random() * 0.06})`; const x = Math.random() * W, y = Math.random() * H; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 6 + Math.random() * 30, y + (Math.random() - 0.5) * 2); c.stroke(); }
+  r.fillStyle = '#d8d8d8'; r.fillRect(0, 0, W, H);
+  const blot = (x, y, s, a) => { for (let k = 0; k < 26; k++) { const px = x + (Math.random() - 0.5) * s * 2, py = y + (Math.random() - 0.5) * s, rr = s * (0.15 + Math.random() * 0.45);
+    const gg = c.createRadialGradient(px, py, 0, px, py, rr); const col = Math.random() < 0.5 ? '120,52,22' : '84,38,18'; gg.addColorStop(0, `rgba(${col},${a})`); gg.addColorStop(1, `rgba(${col},0)`); c.fillStyle = gg; c.fillRect(px - rr, py - rr, rr * 2, rr * 2);
+    r.fillStyle = `rgba(255,255,255,${a * 0.5})`; r.beginPath(); r.arc(px, py, rr * 0.7, 0, 7); r.fill(); } };
+  for (let i = 0; i < 14; i++) blot(Math.random() * W, Math.random() * H * 0.7, 10 + Math.random() * 26, 0.35 + Math.random() * 0.4);
+  blot(W * 0.04, H * 0.5, 30, 0.7); blot(W * 0.1, H * 0.3, 22, 0.6);
+  c.fillStyle = 'rgba(30,22,14,0.35)'; c.fillRect(0, 0, W * 0.06, H); // suciedad junto al mango
+  r.fillStyle = 'rgba(0,0,0,0.6)'; r.fillRect(0, H * 0.86, W, H * 0.14); // filo pulido
+  const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; const rough = new THREE.CanvasTexture(rc);
+  for (const t of [map, rough]) { t.repeat.set(1 / 0.52, 1 / 0.076); t.offset.set(0, 0.5); t.anisotropy = 4; }
+  _bladeM = new THREE.MeshStandardMaterial({ map, roughnessMap: rough, roughness: 1, metalness: 0.75, envMapIntensity: 0.6 });
+  return _bladeM;
+}
+
 export function makeMachete() { // hoja larga y gastada, mango de madera con remaches
   const M = MATS, g = new THREE.Group();
   const sh = new THREE.Shape();
-  sh.moveTo(0, -0.018); sh.lineTo(0.3, -0.026); sh.quadraticCurveTo(0.46, -0.03, 0.5, 0.005); sh.quadraticCurveTo(0.47, 0.03, 0.4, 0.032); sh.lineTo(0, 0.018); sh.lineTo(0, -0.018);
+  sh.moveTo(0, -0.022); sh.lineTo(0.3, -0.034); sh.quadraticCurveTo(0.47, -0.038, 0.52, 0.004); sh.quadraticCurveTo(0.48, 0.034, 0.4, 0.036); sh.lineTo(0, 0.02); sh.lineTo(0, -0.022);
   const bladeG = new THREE.ExtrudeGeometry(sh, { depth: 0.003, bevelEnabled: true, bevelThickness: 0.0015, bevelSize: 0.002, bevelSegments: 1 });
   bladeG.rotateY(Math.PI / 2); bladeG.translate(-0.0015, 0, 0); // a lo largo de -z
-  const blade = mesh(bladeG, M.blade, false); blade.rotation.y = Math.PI; g.add(blade);
-  for (let i = 0; i < 5; i++) { const r = mesh(new THREE.CircleGeometry(0.008 + Math.random() * 0.012, 8), M.rust, false); r.position.set(0.004, (Math.random() - 0.5) * 0.03, -0.08 - Math.random() * 0.35); r.rotation.y = Math.PI / 2; g.add(r); }
+  const blade = mesh(bladeG, bladeMat(), false); g.add(blade);
   const handle = mesh(new THREE.BoxGeometry(0.02, 0.032, 0.13), M.wood, false); handle.position.z = 0.065; g.add(handle);
   const guard = mesh(new THREE.BoxGeometry(0.024, 0.045, 0.01), M.metal, false); guard.position.z = 0.002; g.add(guard);
   for (const z of [0.035, 0.095]) { const rv = mesh(new THREE.CylinderGeometry(0.004, 0.004, 0.024, 6), M.metal, false); rv.rotation.z = Math.PI / 2; rv.position.z = z; g.add(rv); }

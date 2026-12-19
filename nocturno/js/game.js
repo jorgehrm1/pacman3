@@ -36,10 +36,10 @@ camera.rotation.order = 'YXZ';
 let scene = new THREE.Scene();
 
 const HorrorShader = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, fear: { value: 0 }, damage: { value: 0 }, warp: { value: 0 }, grain: { value: 0.07 }, black: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, fear: { value: 0 }, damage: { value: 0 }, warp: { value: 0 }, grain: { value: 0.07 }, black: { value: 0 }, sat: { value: 1.08 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
   fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float time, fear, damage, warp, grain, black; varying vec2 vUv;
+    uniform sampler2D tDiffuse; uniform float time, fear, damage, warp, grain, black, sat; varying vec2 vUv;
     float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
     void main(){
       vec2 uv = vUv;
@@ -48,7 +48,9 @@ const HorrorShader = {
       float ca = 0.0012 + fear*0.0035 + damage*0.012;
       vec3 col = vec3(texture2D(tDiffuse, uv + d*ca).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - d*ca).b);
       float l = dot(col, vec3(0.299,0.587,0.114));
-      col = mix(vec3(l), col, 1.08 - fear*0.3);
+      // saturación baja en verdes/grises; los tonos cálidos (sangre, ojos, velas, luz del celular) conservan color
+      float warm = smoothstep(0.03, 0.2, col.r - max(col.g, col.b));
+      col = mix(vec3(l), col, mix(sat, 1.15, warm) - fear*0.3);
       // sombras verde-azuladas, luces cálidas (velas, ojos, celular)
       col *= mix(vec3(0.62, 0.98, 1.12), vec3(1.07, 1.0, 0.9), smoothstep(0.02, 0.45, l));
       col += vec3(0.0, 0.010, 0.014) * (1.0 - smoothstep(0.0, 0.12, l));
@@ -725,9 +727,13 @@ function setupPersistent() {
   // modelo en primera persona
   vm.root = new THREE.Group(); camera.add(vm.root);
   vm.machete = M.makeMachete(); vm.phone = M.makePhone(); vm.hands = M.makeHands();
-  vm.mGrip = new THREE.Group(); vm.mGrip.add(vm.machete, M.makeFist()); vm.machete.position.set(0, 0.01, -0.02); vm.machete.rotation.x = 0.25;
-  vm.pGrip = new THREE.Group(); vm.pGrip.add(vm.phone); const lf = M.makeFist(); lf.position.set(0.02, -0.05, 0.01); vm.pGrip.add(lf);
-  vm.phone.rotation.set(0.15, 0.25, 0); vm.phone.scale.setScalar(0.8);
+  // mano derecha empuña el machete (construida en el marco del mango); el giro base deja la hoja hacia arriba y el antebrazo hacia la cámara
+  vm.machete.add(M.makeHand('grip'));
+  vm.mHold = new THREE.Group(); vm.mHold.quaternion.setFromAxisAngle(new V3(0, 1, -1).normalize(), Math.PI); vm.mHold.add(vm.machete);
+  vm.mGrip = new THREE.Group(); vm.mGrip.add(vm.mHold);
+  // mano izquierda sostiene el celular por detrás, pantalla hacia la cámara
+  vm.pGrip = new THREE.Group(); vm.pGrip.add(vm.phone, M.makeHand('phone', true));
+  vm.hands.visible = false;
   { const sm = M.mats().screen; sm.color.setHex(0x000000); sm.map = phoneTex; sm.emissiveMap = phoneTex; sm.emissive.setHex(0xffffff); sm.needsUpdate = true; drawPhone(); }
   vm.root.add(vm.mGrip, vm.pGrip, vm.hands);
   vm.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTex(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, color: 0xffd9a0 }));
@@ -789,6 +795,7 @@ async function loadMission(idx) {
   scene.fog = new THREE.FogExp2(L.fog.color, L.fog.density);
   scene.background = new THREE.Color(L.fog.color);
   renderer.toneMappingExposure = L.exposure;
+  horror.uniforms.sat.value = L.saturation ?? 1.08;
   hemi.intensity = L.hemi; moon.intensity = L.moon ? (L.moonI ?? 0.2) : 0;
   scene.add(moon.target);
   if (L.moonDir) moon.position.copy(L.moonDir).multiplyScalar(80);
@@ -1244,22 +1251,25 @@ function updateViewModel(dt) {
   vm.root.position.set(bx, by - (run ? 0.03 : 0), 0);
   // machete: reposo -> preparación (atrás, arriba) -> tajo diagonal -> recuperación
   const S = player.swingT, side = player.swingSide;
-  let mp = new V3(0.22, -0.2, -0.34), mr = new THREE.Euler(0.35, 0.15, -0.25);
+  // en el marco de mHold: +y = hoja, +z = antebrazo. reposo: hoja arriba-adelante, como en la referencia
+  const RP = new V3(0.21, -0.165, -0.38), RR = [-0.45, 0.75, -0.05];
+  let mp = RP.clone(), mr = new THREE.Euler(RR[0], RR[1], RR[2], 'YXZ');
   if (S > 0) {
     const t = 1 - S / 0.62;
-    if (t < 0.32) { const k = t / 0.32; mp.lerp(new V3(0.3 * side, 0.02, -0.22), k); mr.set(lerp(0.35, 1.25, k), side * 0.6 * k, lerp(-0.25, side * 0.9, k)); }
-    else if (t < 0.55) { const k = (t - 0.32) / 0.23; mp.set(lerp(0.3 * side, -0.25 * side, k), lerp(0.02, -0.3, k), lerp(-0.22, -0.5, Math.sin(k * Math.PI) * 0.6 + 0.4 * k)); mr.set(lerp(1.25, -0.9, k), side * lerp(0.6, -0.4, k), side * lerp(0.9, 1.4, k)); }
-    else { const k = (t - 0.55) / 0.45, e = k * k * (3 - 2 * k); mp.set(lerp(-0.25 * side, 0.22, e), lerp(-0.3, -0.2, e), lerp(-0.5, -0.34, e)); mr.set(lerp(-0.9, 0.35, e), lerp(-0.4 * side, 0.15, e), lerp(1.4 * side, -0.25, e)); }
+    const WP = new V3(0.26 * side, -0.02, -0.28), WR = [0.5, 0.7 + 0.3 * side, -0.5 * side];   // preparación: hoja atrás sobre el hombro
+    const XP = new V3(-0.2 * side, -0.28, -0.42), XR = [-1.6, 0.7 - 0.5 * side, 1.1 * side];  // tajo diagonal hacia abajo
+    const mix = (A, B, k) => mr.set(lerp(A[0], B[0], k), lerp(A[1], B[1], k), lerp(A[2], B[2], k));
+    if (t < 0.32) { const k = t / 0.32, e = k * k * (3 - 2 * k); mp.lerp(WP, e); mix(RR, WR, e); }
+    else if (t < 0.55) { const k = (t - 0.32) / 0.23; mp.copy(WP).lerp(XP, k); mp.z -= Math.sin(k * Math.PI) * 0.12; mix(WR, XR, k); }
+    else { const k = (t - 0.55) / 0.45, e = k * k * (3 - 2 * k); mp.copy(XP).lerp(RP, e); mix(XR, RR, e); }
   }
-  if (run && S <= 0) { mp.y -= 0.05; mr.x -= 0.4; }
+  if (run && S <= 0) { mp.y -= 0.06; mr.x -= 0.35; }
   vm.mGrip.position.lerp(mp, Math.min(1, dt * (S > 0 ? 30 : 12)));
   vm.mGrip.quaternion.slerp(new THREE.Quaternion().setFromEuler(mr), Math.min(1, dt * (S > 0 ? 30 : 12)));
   // celular: levantado, con temblor de nervios (más cuando hay miedo)
   const trem = (0.0015 + G.fear * 0.004) * (Math.random() - 0.5);
-  vm.pGrip.position.set(-0.24 + trem, -0.22 + (run ? -0.03 : 0) + trem, -0.46);
-  vm.pGrip.rotation.set(-0.35 + (run ? 0.25 : 0), 0.55, 0.1);
-  vm.hands.userData.r.position.set(vm.mGrip.position.x + 0.03, vm.mGrip.position.y - 0.08, vm.mGrip.position.z + 0.2);
-  vm.hands.userData.l.position.set(vm.pGrip.position.x - 0.02, vm.pGrip.position.y - 0.1, vm.pGrip.position.z + 0.2);
+  vm.pGrip.position.set(-0.15 + trem, -0.14 + (run ? -0.05 : 0) + trem, -0.34);
+  vm.pGrip.rotation.set(-0.28 + (run ? 0.35 : 0), 0.38, 0.1);
   M.mats().screen.emissiveIntensity = player.battery > 0 ? 0.35 + player.battery / 400 : 0.02;
   phoneT -= dt; if (phoneT <= 0) { phoneT = G.fear > 0.4 ? 0.08 : 0.5; drawPhone(); }
   muzzleLight.intensity = 0;
