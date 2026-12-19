@@ -85,6 +85,12 @@
   #view-ind { position: absolute; right: 34px; top: 30px; font-size: 11px; letter-spacing: .25em; color: var(--dim); }
   #sanity-warn { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); color: #7080c0; letter-spacing: .5em; font-size: 13px; opacity: 0; }
   #legend { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); font-family: 'Times New Roman', serif; font-style: italic; font-size: 30px; color: #d8d2c4; opacity: 0; transition: opacity 1.2s; text-shadow: 0 0 18px rgba(255,255,255,.35), 0 0 4px #000; letter-spacing: .08em; white-space: nowrap; }
+  #gender-pick { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  #gender-pick.hidden { display: none; }
+  #gender-pick .gbtns { display: flex; gap: 12px; }
+  #gender-pick .gbtns button { min-width: 130px; opacity: .55; }
+  #gender-pick .gbtns button.sel { opacity: 1; border-color: #c0302a; box-shadow: 0 0 18px rgba(192,48,42,.45); }
+  #gender-pick .ghint { color: var(--dim); font-size: 12px; letter-spacing: .1em; }
   #brief-threats { color: #c0302a; letter-spacing: .15em; font-size: 15px; margin-top: -10px; }
   #toast { position: absolute; left: 50%; top: 66%; transform: translateX(-50%); font-size: 13px; letter-spacing: .3em; color: #c8d0a0; opacity: 0; transition: opacity .3s; }
   .marker { position: absolute; left: 0; top: 0; display: none; }
@@ -252,7 +258,8 @@
   <div id="brief-text"></div>
   <div class="meta">AMENAZAS CONOCIDAS</div>
   <div id="brief-threats"></div>
-  <button id="btn-start">Desplegar</button>
+  <div id="gender-pick" class="hidden"><div class="meta">¿QUIÉN CAMINA ESTA NOCHE?</div><div class="gbtns"><button data-g="hombre">Hombre</button><button data-g="mujer">Mujer</button></div><div class="ghint">Las leyendas no tratan igual a hombres y mujeres.</div></div>
+  <button id="btn-start">Comenzar</button>
   <div class="blink">PULSA ENTER O “DESPLEGAR”</div>
 </div>
 
@@ -266,7 +273,7 @@
 </div>
 
 <div id="dead" class="screen hidden">
-  <h1>HAS MUERTO</h1>
+  <h1 id="dead-title">HAS MUERTO</h1>
   <div class="tag" id="dead-text"></div>
   <div class="menu-btns">
     <button id="btn-retry">Reintentar</button>

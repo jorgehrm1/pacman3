@@ -638,15 +638,20 @@ export function makeSpecter() {
 // ------------------------------------------------------------
 // Soldado (vista en tercera persona)
 // ------------------------------------------------------------
-export function makeSoldier() { // el protagonista: civil con chamarra, jeans, machete y celular
+export function makeSoldier(opts = {}) { // el protagonista: civil con chamarra, jeans, machete y celular
   const M = MATS;
   const root = new THREE.Group(); const P = {};
+  if (opts.female) root.scale.set(0.94, 0.96, 0.94);
   const hips = grp(0, 0.95, 0); root.add(hips); P.hips = hips;
   const torso = mesh(new THREE.CapsuleGeometry(0.19, 0.3, 4, 12).scale(1, 1, 0.65), M.jacket); torso.position.y = 0.33; hips.add(torso); P.torso = torso;
   const collar = mesh(new THREE.TorusGeometry(0.09, 0.03, 6, 12), M.jacket); collar.rotation.x = Math.PI / 2; collar.position.y = 0.62; hips.add(collar);
   const head = mesh(new THREE.SphereGeometry(0.115, 16, 12).scale(0.9, 1.08, 1), M.handSkin); head.position.y = 0.78; hips.add(head);
   const hair = mesh(new THREE.SphereGeometry(0.122, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), M.hair); hair.position.y = 0.8; hair.rotation.x = -0.2; hips.add(hair);
   const bag = mesh(new THREE.BoxGeometry(0.28, 0.34, 0.12), M.jeans); bag.position.set(0, 0.36, -0.18); hips.add(bag);
+  if (opts.female) { // cabello largo hasta media espalda
+    const lh = mesh(new THREE.CylinderGeometry(0.115, 0.15, 0.5, 14, 1, true, Math.PI * 0.6, Math.PI * 1.8), M.hair); lh.position.set(0, 0.6, -0.02); lh.rotation.y = Math.PI; hips.add(lh);
+    torso.scale.set(0.88, 1, 0.95);
+  }
   const thigh = new THREE.CapsuleGeometry(0.075, 0.36, 3, 8), shin = new THREE.CapsuleGeometry(0.06, 0.36, 3, 8);
   for (const s of [-1, 1]) {
     const L = s < 0 ? 'l' : 'r';

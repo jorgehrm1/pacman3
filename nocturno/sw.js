@@ -1,7 +1,7 @@
 // Caché para jugar sin conexión (versión PWA). Cambia VERSION al publicar archivos nuevos.
-const VERSION = 'nocturno-v3';
+const VERSION = 'nocturno-v4';
 const FILES = ['./', './index.html', './manifest.json', './icons/icon-192.png', './icons/icon-512.png',
-  './js/game.js', './js/models.js', './js/levels.js', './js/textures.js', './js/audio.js', './js/net.js',
+  './js/game.js', './js/models.js', './js/levels.js', './js/textures.js', './js/audio.js', './js/net.js', './js/camino.js', './js/glb.js',
   './lib/three.module.min.js', './lib/addons/utils/BufferGeometryUtils.js',
   './lib/addons/postprocessing/EffectComposer.js', './lib/addons/postprocessing/RenderPass.js', './lib/addons/postprocessing/UnrealBloomPass.js',
   './lib/addons/postprocessing/ShaderPass.js', './lib/addons/postprocessing/OutputPass.js', './lib/addons/postprocessing/Pass.js', './lib/addons/postprocessing/MaskPass.js',

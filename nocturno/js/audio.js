@@ -370,12 +370,24 @@ export class Sound {
   }
 
   // ---------------- Ambiente ----------------
-  stopAmbient() { this.ambNodes.forEach((n) => { try { n.stop(); } catch (e) {} }); this.ambNodes = []; }
+  stopAmbient() { this.critBus = null; this.ambNodes.forEach((n) => { try { n.stop(); } catch (e) {} }); this.ambNodes = []; }
   loopNoise(buf, chain, gain) {
     const s = this.ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start();
     let node = s; chain.forEach((c) => { node.connect(c); node = c; });
     const g = this.ctx.createGain(); g.gain.value = gain; node.connect(g).connect(this.amb);
     this.ambNodes.push(s); return g;
+  }
+  // Fuente sonora en bucle fija en el mundo (río, motor del carro...)
+  loopAt(pos, kind = 'river', vol = 1) {
+    if (!this.ctx) return null;
+    const s = this.ctx.createBufferSource(); s.buffer = kind === 'river' ? this.white : this.brown; s.loop = true; s.start();
+    const chain = kind === 'river' ? [this.filt('lowpass', 1400), this.filt('highpass', 180)] : [this.filt('bandpass', 90, 3)];
+    let node = s; chain.forEach((c) => { node.connect(c); node = c; });
+    const g = this.ctx.createGain(); g.gain.value = 0.5 * vol;
+    const p = this.ctx.createPanner(); p.panningModel = 'HRTF'; p.distanceModel = 'inverse'; p.refDistance = 4; p.maxDistance = 90; p.rolloffFactor = 1.2;
+    p.positionX.value = pos.x; p.positionY.value = pos.y ?? 0.5; p.positionZ.value = pos.z;
+    node.connect(g).connect(p).connect(this.amb);
+    this.ambNodes.push(s); return p;
   }
   startAmbient(type) {
     if (!this.ctx) return;
@@ -388,6 +400,28 @@ export class Sound {
     } else if (type === 'hospital') {
       [60, 120, 180].forEach((f, i) => { const o = ctx.createOscillator(); o.frequency.value = f; const g = ctx.createGain(); g.gain.value = 0.02 / (i + 1); o.connect(g).connect(this.amb); o.start(); this.ambNodes.push(o); });
       this.loopNoise(this.brown, [this.filt('lowpass', 250)], 0.25);
+    } else if (type === 'forest') {
+      // viento entre pinos + grillos y ranas
+      const wind = this.loopNoise(this.brown, [this.filt('bandpass', 520, 0.6)], 0.42);
+      const l = ctx.createOscillator(); l.frequency.value = 0.06; const lg = ctx.createGain(); lg.gain.value = 0.3; l.connect(lg).connect(wind.gain); l.start(); this.ambNodes.push(l);
+      this.loopNoise(this.white, [this.filt('highpass', 2500), this.filt('lowpass', 7000)], 0.018);
+      const bus = ctx.createGain(); bus.gain.value = 1; bus.connect(this.amb); this.critBus = bus;
+      [[4300, 16, 0.55], [4650, 19, 0.42], [3900, 13, 0.7], [5100, 22, 0.33]].forEach(([f, rate, slow], i) => {
+        const o = ctx.createOscillator(); o.frequency.value = f;
+        const g = ctx.createGain(); g.gain.value = 0;
+        const am = ctx.createOscillator(); am.type = 'square'; am.frequency.value = rate; const amg = ctx.createGain(); amg.gain.value = 0.006; am.connect(amg).connect(g.gain);
+        const gate = ctx.createOscillator(); gate.type = 'square'; gate.frequency.value = slow; const gg = ctx.createGain(); gg.gain.value = 0.5;
+        const vca = ctx.createGain(); vca.gain.value = 0.5; gate.connect(gg).connect(vca.gain);
+        const pan = ctx.createStereoPanner(); pan.pan.value = [-0.8, 0.6, -0.2, 0.9][i];
+        o.connect(g).connect(vca).connect(pan).connect(bus);
+        o.start(); am.start(); gate.start(); this.ambNodes.push(o, am, gate);
+      });
+      [180, 240].forEach((f, i) => { // ranas lejanas
+        const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f;
+        const bp = this.filt('bandpass', f * 3, 4); const g = ctx.createGain(); g.gain.value = 0;
+        const gate = ctx.createOscillator(); gate.type = 'square'; gate.frequency.value = 1.3 + i * 0.7; const gg = ctx.createGain(); gg.gain.value = 0.012;
+        gate.connect(gg).connect(g.gain); o.connect(bp).connect(g).connect(bus); o.start(); gate.start(); this.ambNodes.push(o, gate);
+      });
     } else if (type === 'catacomb') {
       const wind = this.loopNoise(this.brown, [this.filt('bandpass', 260, 2.5)], 0.6);
       const l = ctx.createOscillator(); l.frequency.value = 0.05; const lg = ctx.createGain(); lg.gain.value = 0.45; l.connect(lg).connect(wind.gain); l.start(); this.ambNodes.push(l);
@@ -409,6 +443,7 @@ export class Sound {
     if (!this.ctx || !this.fearGain) return;
     this.fear = f;
     this.fearGain.gain.setTargetAtTime(f * f * 0.035, this.t, 0.5);
+    if (this.critBus) this.critBus.gain.setTargetAtTime(f > 0.35 ? 0 : 1, this.t, f > 0.35 ? 0.15 : 2.5); // los grillos se callan
     this.droneLP.frequency.setTargetAtTime(140 + f * 380, this.t, 0.5);
   }
   updateListener(pos, fwd, up) {

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { getTex, bloodTex, writingTex, glowTex, sigilTex } from './textures.js';
 import * as M from './models.js';
+import { buildCamino } from './camino.js';
 
 function mulberry(a) { return () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function rep(tex, rx, ry = rx) { const t = tex.clone(); t.repeat.set(rx, ry); t.needsUpdate = true; return t; }
@@ -541,6 +542,7 @@ function buildOssuary(ctx) {
 }
 
 export const MISSIONS = [
+  { id: 'camino', story: true, title: 'HISTORIA · EL CAMINO', place: 'Camino de terracería a San Martín', time: '23:12 — Luna llena', threats: 'El Sombrerón · La Llorona · La Siguanaba · El Chupacabras · El Cadejo', build: buildCamino },
   { id: 'cementerio', title: 'I · CAMPOSANTO', place: 'Cementerio de San Judas', time: '02:47 — Tormenta', threats: 'El Cadejo · La Llorona · El Chupacabras · El Sombrerón · La Siguanaba', build: buildCemetery },
   { id: 'hospital', title: 'II · PABELLÓN 13', place: 'Hospital Santa Lucía', time: '03:31 — Sin electricidad', threats: 'La Llorona · La Siguanaba · El Cadejo · El Chupacabras · El Sombrerón', build: buildHospital },
   { id: 'osario', title: 'III · OSARIO', place: 'Catacumbas bajo la iglesia', time: '04:58 — Bajo tierra', threats: 'El Chupacabras · El Cadejo · El Sombrerón · La Siguanaba · El Cadejo Negro (gigante)', build: buildOssuary },

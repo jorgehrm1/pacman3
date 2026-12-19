@@ -280,13 +280,106 @@ const GEN = {
     const k = 0.55 + grain * 0.3 + n * 0.2;
     set(o, 0.26 * k, 0.16 * k, 0.09 * k); o.ro = 0.8; o.h = grain * 0.5;
   }, 2),
+  // Suelo de bosque: hojarasca, agujas de pino, musgo y tierra húmeda
+  forest: (S) => build(S, (u, v, o) => {
+    const n = fbm(u, v, 4, 4, 6, 301);
+    const moss = smooth(0.45, 0.7, fbm(u, v, 6, 6, 5, 302) + (n - 0.5) * 0.3);
+    const [f1, , id] = worley(u, v, 22, 303);
+    const leaf = smooth(0.42, 0.18, f1) * (id < 0.55 ? 1 : 0);
+    const needle = Math.pow(vnoise(u * 1.0 + v * 0.3, v, 180, 30, 304), 6) + Math.pow(vnoise(v, u * 0.8 + v * 0.2, 150, 26, 305), 6);
+    const fine = fbm(u, v, 64, 64, 2, 306);
+    let r = 0.13, g = 0.10, b = 0.07;
+    r = mix(r, 0.10, moss); g = mix(g, 0.15, moss); b = mix(b, 0.06, moss);
+    const lc = 0.5 + id * 0.9;
+    r = mix(r, 0.24 * lc, leaf * 0.85); g = mix(g, 0.13 * lc, leaf * 0.85); b = mix(b, 0.06 * lc, leaf * 0.85);
+    r = mix(r, 0.30, clamp01(needle) * 0.6); g = mix(g, 0.19, clamp01(needle) * 0.6); b = mix(b, 0.09, clamp01(needle) * 0.6);
+    const k = 0.62 + n * 0.55 + (fine - 0.5) * 0.25;
+    set(o, r * k, g * k, b * k);
+    o.ro = 0.9 - leaf * 0.15 + moss * 0.05;
+    o.h = n * 0.5 + leaf * 0.5 + clamp01(needle) * 0.35 + fine * 0.2;
+  }, 3),
+  // Camino de terracería: roderas, grava y lodo
+  road: (S) => build(S, (u, v, o) => {
+    const n = fbm(u, v, 3, 6, 6, 311);
+    const rut = Math.exp(-Math.pow((u - 0.27) / 0.07, 2)) + Math.exp(-Math.pow((u - 0.73) / 0.07, 2));
+    const [f1, , id] = worley(u, v, 46, 312);
+    const pebble = smooth(0.32, 0.12, f1) * (id < 0.4 ? 1 : 0);
+    const wet = smooth(0.55, 0.75, fbm(u, v, 3, 5, 4, 313)) * (0.4 + rut * 0.6);
+    const fine = fbm(u, v, 64, 96, 2, 314);
+    const k = 0.55 + n * 0.6 + (fine - 0.5) * 0.3 - rut * 0.12;
+    let r = 0.22 * k, g = 0.16 * k, b = 0.11 * k;
+    const pc = 0.28 + id * 0.5;
+    r = mix(r, pc, pebble); g = mix(g, pc * 0.92, pebble); b = mix(b, pc * 0.85, pebble);
+    r = mix(r, 0.07, wet * 0.7); g = mix(g, 0.055, wet * 0.7); b = mix(b, 0.045, wet * 0.7);
+    set(o, r, g, b);
+    o.ro = mix(0.95, 0.15, wet) - pebble * 0.1;
+    o.h = n * 0.6 - rut * 0.5 + pebble * 0.6 + fine * 0.15 - wet * 0.3;
+  }, 4),
+  // Corteza de pino: placas profundas
+  pinebark: (S) => build(S, (u, v, o) => {
+    const [f1, f2, id] = worley(u * 1.0, v * 0.35, 9, 321);
+    const plate = smooth(0.0, 0.18, f2 - f1);
+    const n = fbm(u, v, 12, 4, 4, 322);
+    const k = (0.35 + plate * 0.55 + n * 0.35) * (0.8 + id * 0.4);
+    set(o, 0.20 * k, 0.13 * k, 0.09 * k);
+    o.ro = 0.95; o.h = plate * 0.9 + n * 0.3;
+  }, 6),
+  // Adobe encalado: cal descascarada que deja ver los bloques
+  adobe: (S) => build(S, (u, v, o) => {
+    const n = fbm(u, v, 5, 5, 6, 331);
+    const peel = smooth(0.58, 0.63, fbm(u, v, 4, 4, 5, 332) + (1 - v) * 0.12);
+    const by = v * 6, bx = u * 3 + (Math.floor(by) % 2) * 0.5;
+    const mortar = Math.max(smooth(0.06, 0.0, Math.abs(by - Math.round(by))), smooth(0.04, 0.0, Math.abs(bx - Math.round(bx))));
+    const stain = smooth(0.3, 1.0, v) * fbm(u, v, 16, 2, 3, 333);
+    const fine = fbm(u, v, 48, 48, 2, 334);
+    let w = 0.78 + n * 0.12 + (fine - 0.5) * 0.08;
+    let r = w, g = w * 0.97, b = w * 0.92;
+    const ab = 0.32 + n * 0.12;
+    r = mix(r, mix(ab * 1.0, 0.18, mortar), peel); g = mix(g, mix(ab * 0.74, 0.16, mortar), peel); b = mix(b, mix(ab * 0.55, 0.13, mortar), peel);
+    const s = smooth(0.4, 0.8, stain) * 0.5;
+    r = mix(r, 0.2, s); g = mix(g, 0.17, s); b = mix(b, 0.12, s);
+    set(o, r, g, b);
+    o.ro = 0.92; o.h = (1 - peel) * 0.5 + n * 0.3 + fine * 0.15 - mortar * peel * 0.4;
+  }, 3),
+  // Teja de barro
+  teja: (S) => build(S, (u, v, o) => {
+    const cols = 8, rows = 6;
+    const cu = u * cols, row = Math.floor(v * rows), fv = v * rows - row;
+    const fu = (cu + (row % 2) * 0.5) % 1;
+    const curve = Math.sin(fu * Math.PI);
+    const id = hash(Math.floor(cu + (row % 2) * 0.5), row, 341);
+    const n = fbm(u, v, 8, 8, 4, 342);
+    const lip = smooth(0.85, 1.0, fv);
+    const moss = smooth(0.6, 0.8, fbm(u, v, 5, 5, 4, 343)) * (1 - curve * 0.5);
+    const k = (0.5 + curve * 0.45) * (0.75 + id * 0.45) * (0.8 + n * 0.4) * (1 - lip * 0.5);
+    let r = 0.52 * k, g = 0.24 * k, b = 0.14 * k;
+    r = mix(r, 0.12, moss); g = mix(g, 0.14, moss); b = mix(b, 0.07, moss);
+    set(o, r, g, b);
+    o.ro = 0.8; o.h = curve * 0.8 - lip * 0.5 + n * 0.15;
+  }, 5),
+  // Tablones gastados (rancho, granero, puente)
+  plank: (S) => build(S, (u, v, o) => {
+    const boards = 5, bi = Math.floor(u * boards), fu = u * boards - bi;
+    const id = hash(bi, 0, 351);
+    const grain = fbm(u * 0.2 + id, v, 3, 30, 4, 352 + bi);
+    const gap = smooth(0.04, 0.0, Math.min(fu, 1 - fu));
+    const knot = smooth(0.08, 0.0, Math.hypot((fu - 0.5) * 0.6, (v - id) * 2) - 0.02) * (id > 0.6 ? 1 : 0);
+    const k = (0.4 + grain * 0.55) * (0.7 + id * 0.5) * (1 - gap * 0.85) * (1 - knot * 0.5);
+    set(o, 0.30 * k, 0.24 * k, 0.18 * k);
+    o.ro = 0.88; o.h = grain * 0.5 - gap * 0.9 - knot * 0.3;
+  }, 3),
+  // Ondas de agua (solo normal)
+  water: (S) => build(S, (u, v, o) => {
+    const n = fbm(u, v, 6, 6, 5, 361) * 0.6 + fbm(u, v, 14, 10, 3, 362) * 0.4;
+    set(o, 0, 0, 0); o.ro = 0.05; o.h = n;
+  }, 3),
   robe: (S) => build(S, (u, v, o) => {
     const n = fbm(u, v, 8, 3, 5, 141);
     const k = 0.03 + n * 0.05;
     set(o, k, k, k * 1.1); o.ro = 1; o.h = n;
   }, 2),
 };
-const SIZES = { skin: 256, gown: 256, camo: 256, metal: 256, wood: 256, robe: 128, bark: 256, dirt: 256 };
+const SIZES = { water: 256, pinebark: 256, plank: 256, skin: 256, gown: 256, camo: 256, metal: 256, wood: 256, robe: 128, bark: 256, dirt: 256 };
 const cache = {};
 export function getTex(name, quality = 'high') {
   if (cache[name]) return cache[name];
@@ -417,4 +510,134 @@ export function drawScareFace(canvas) {
     g.lineWidth = 2 + rnd() * 5; g.beginPath(); g.moveTo(450 + (x0 - 450) * 0.3, 40);
     g.bezierCurveTo(x0, 250, x0 + (rnd() - 0.5) * 60, 600, x0 + (rnd() - 0.5) * 80, 900); g.stroke();
   }
+}
+
+// ---------- Follaje y atmósfera (tarjetas con alfa) ----------
+function seededRnd(seed) { let s = seed; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; }
+function foliageTex(draw, size = 256) {
+  const t = canvasTex(size, size, draw);
+  t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = 4;
+  return t;
+}
+// Rama de pino: tallo con agujas largas en abanico
+export function needleTex() {
+  return foliageTex((g, w, h) => {
+    const r = seededRnd(77);
+    const twigs = [[w / 2, h, w / 2 + 6, 8, 0]];
+    for (let i = 0; i < 7; i++) { const t = 0.2 + i * 0.1; twigs.push([w / 2 + 3 * t, h * (1 - t * 0.9), w / 2 + (i % 2 ? -1 : 1) * (60 + r() * 40), h * (1 - t * 0.9) - 50 - r() * 30, 1]); }
+    for (const [x0, y0, x1, y1, side] of twigs) {
+      g.strokeStyle = 'rgb(48,34,22)'; g.lineWidth = side ? 2 : 4; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      const n = side ? 26 : 50, dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy), ux = dx / len, uy = dy / len;
+      for (let i = 0; i < n; i++) {
+        const t = i / n, px = x0 + dx * t, py = y0 + dy * t;
+        for (const s of [-1, 1]) {
+          const a = Math.atan2(uy, ux) + s * (0.45 + r() * 0.35), L = (side ? 26 : 34) * (0.6 + r() * 0.5) * (1 - t * 0.35);
+          const k = 0.55 + r() * 0.5;
+          g.strokeStyle = `rgb(${(22 + r() * 18) * k | 0},${(48 + r() * 30) * k | 0},${(26 + r() * 14) * k | 0})`;
+          g.lineWidth = 1.4 + r() * 0.8; g.beginPath(); g.moveTo(px, py); g.lineTo(px + Math.cos(a) * L, py + Math.sin(a) * L); g.stroke();
+        }
+      }
+    }
+  });
+}
+// Racimo de hojas de encino
+export function leafTex() {
+  return foliageTex((g, w, h) => {
+    const r = seededRnd(91);
+    g.strokeStyle = 'rgb(46,32,20)'; g.lineWidth = 3;
+    const tips = [];
+    for (let i = 0; i < 6; i++) { const a = -Math.PI / 2 + (r() - 0.5) * 2.2, L = 70 + r() * 50; const x1 = w / 2 + Math.cos(a) * L, y1 = h * 0.85 + Math.sin(a) * L; g.beginPath(); g.moveTo(w / 2, h * 0.85); g.lineTo(x1, y1); g.stroke(); tips.push([x1, y1]); }
+    for (let i = 0; i < 150; i++) {
+      const [tx, ty] = tips[i % tips.length], d = r() * 60, a = r() * Math.PI * 2;
+      const x = tx + Math.cos(a) * d * 0.8, y = ty + Math.sin(a) * d * 0.7;
+      if (x < 12 || x > w - 12 || y < 12 || y > h - 12) continue;
+      const k = 0.5 + r() * 0.6, yel = r() < 0.12;
+      g.fillStyle = yel ? `rgb(${92 * k | 0},${74 * k | 0},${28 * k | 0})` : `rgb(${(28 + r() * 16) * k | 0},${(52 + r() * 26) * k | 0},${(22 + r() * 12) * k | 0})`;
+      g.save(); g.translate(x, y); g.rotate(r() * 6.28); g.beginPath(); g.ellipse(0, 0, 11 + r() * 6, 5 + r() * 3, 0, 0, 7); g.fill();
+      g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 1; g.beginPath(); g.moveTo(-10, 0); g.lineTo(10, 0); g.stroke(); g.restore();
+    }
+  });
+}
+// Helecho
+export function fernTex() {
+  return foliageTex((g, w, h) => {
+    const r = seededRnd(55);
+    for (let f = 0; f < 5; f++) {
+      const a0 = -Math.PI / 2 + (f - 2) * 0.42 + (r() - 0.5) * 0.2, L = 180 + r() * 50;
+      let x = w / 2, y = h, a = a0;
+      for (let i = 0; i < 40; i++) {
+        const t = i / 40, step = L / 40;
+        const nx = x + Math.cos(a) * step, ny = y + Math.sin(a) * step;
+        g.strokeStyle = 'rgb(40,58,26)'; g.lineWidth = 2.2 * (1 - t) + 0.6; g.beginPath(); g.moveTo(x, y); g.lineTo(nx, ny); g.stroke();
+        const ll = 26 * Math.sin(Math.min(1, t * 1.3) * Math.PI) * (0.8 + r() * 0.3);
+        for (const s of [-1, 1]) {
+          const la = a + s * 1.2, k = 0.6 + r() * 0.5;
+          g.fillStyle = `rgb(${34 * k | 0},${70 * k | 0},${26 * k | 0})`;
+          g.save(); g.translate(nx, ny); g.rotate(la); g.beginPath(); g.ellipse(ll / 2, 0, ll / 2, 3.2 * (1 - t * 0.5), 0, 0, 7); g.fill(); g.restore();
+        }
+        x = nx; y = ny; a += (a0 < -Math.PI / 2 ? -1 : 1) * 0.018;
+      }
+    }
+  });
+}
+// Bocanada de neblina
+export function mistTex() {
+  return canvasTex(256, 256, (g, w, h) => {
+    const r = seededRnd(13);
+    for (let i = 0; i < 40; i++) {
+      const x = w / 2 + (r() - 0.5) * 120, y = h / 2 + (r() - 0.5) * 60, rad = 30 + r() * 70;
+      const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+      gr.addColorStop(0, 'rgba(255,255,255,0.10)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    }
+  });
+}
+// Barrilete gigante (cometa guatemalteca de papel de china)
+export function kiteTex() {
+  return canvasTex(512, 512, (g, w, h) => {
+    const cx = w / 2, cy = h / 2, R = 240;
+    const cols = ['#c0263a', '#f2b632', '#1f7fb8', '#3aa655', '#8e3fa6', '#f07c22', '#e8e0d0'];
+    for (let ring = 6; ring >= 0; ring--) {
+      const rr = R * (ring + 1) / 7;
+      for (let s = 0; s < 16; s++) {
+        g.fillStyle = cols[(s + ring * 3) % cols.length];
+        g.beginPath(); g.moveTo(cx, cy); g.arc(cx, cy, rr, (s / 16) * Math.PI * 2, ((s + 1) / 16) * Math.PI * 2); g.closePath(); g.fill();
+      }
+    }
+    g.fillStyle = '#f5efe2'; g.beginPath(); g.arc(cx, cy, 52, 0, 7); g.fill();
+    g.fillStyle = '#1f2a44'; g.font = 'bold 30px serif'; g.textAlign = 'center'; g.fillText('Q.E.P.D.', cx, cy + 10);
+    const r = seededRnd(5);
+    g.globalCompositeOperation = 'destination-out';
+    for (let i = 0; i < 14; i++) { g.beginPath(); g.arc(cx + (r() - 0.5) * 400, cy + (r() - 0.5) * 400, 10 + r() * 30, 0, 7); g.fill(); }
+    g.globalCompositeOperation = 'source-over';
+    g.strokeStyle = 'rgba(30,20,10,0.6)'; g.lineWidth = 4;
+    for (let s = 0; s < 8; s++) { g.beginPath(); g.moveTo(cx, cy); g.lineTo(cx + Math.cos(s * Math.PI / 4) * R, cy + Math.sin(s * Math.PI / 4) * R); g.stroke(); }
+    g.globalCompositeOperation = 'destination-in';
+    g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill();
+  });
+}
+// Letrero pintado a mano
+export function signTex(lines, bg = '#d8cfb8', fg = '#2a1a10') {
+  return canvasTex(512, 256, (g, w, h) => {
+    g.fillStyle = bg; g.fillRect(0, 0, w, h);
+    const r = seededRnd(lines[0].length * 31 + 7);
+    for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(${r() < 0.5 ? '0,0,0' : '255,255,255'},${r() * 0.08})`; g.fillRect(r() * w, r() * h, 2 + r() * 6, 1 + r() * 3); }
+    g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+    lines.forEach((l, i) => { g.font = `bold ${i ? 46 : 72}px Georgia, serif`; g.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * 80); });
+    g.fillStyle = 'rgba(60,30,10,0.35)'; for (let i = 0; i < 6; i++) g.fillRect(r() * w, 0, 3 + r() * 4, h * r());
+  });
+}
+// Musgo colgante (barba de viejo) para los árboles de hoja ancha
+export function mossTex() {
+  return foliageTex((g, w, h) => {
+    const r = seededRnd(311);
+    for (let i = 0; i < 140; i++) {
+      let x = 10 + r() * (w - 20), y = r() * 12;
+      const L = h * (0.35 + r() * 0.65), k = 0.5 + r() * 0.5;
+      g.strokeStyle = `rgba(${110 * k | 0},${125 * k | 0},${96 * k | 0},${0.75 + r() * 0.25})`; g.lineWidth = 0.8 + r() * 1.6;
+      g.beginPath(); g.moveTo(x, y);
+      for (let s = 0; s < 20; s++) { x += (r() - 0.5) * 3; y += L / 20; g.lineTo(x, y); }
+      g.stroke();
+    }
+  }, 256);
 }

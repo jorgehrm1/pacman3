@@ -21,7 +21,7 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
 // ------------------------------------------------------------ Ajustes
-const settings = Object.assign({ sens: 1.0, quality: 'high', reduceFlash: false, volume: 0.8, fov: 75 }, JSON.parse(localStorage.getItem('nocturno_settings') || '{}'));
+const settings = Object.assign({ sens: 1.0, quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high', reduceFlash: false, volume: 0.8, fov: 75, gender: 'hombre' }, JSON.parse(localStorage.getItem('nocturno_settings') || '{}'));
 const saveSettings = () => localStorage.setItem('nocturno_settings', JSON.stringify(settings));
 let progress = +(localStorage.getItem('nocturno_progress') || 0);
 
@@ -276,7 +276,11 @@ class Enemy {
     this.mode = 'stalk'; this.modeT = rand(1, 3); this.burstT = 0;
     this.snapT = 0; this.hx = 0; this.hz = 0; this.thx = 0; this.thz = 0; // ángulos de cabeza (con giros bruscos)
     if (opts.rise) { this.riseT = 0; if (this.kind !== 'llorona') this.pos.y = -1.6; this.alert = true; }
-    this.m.root.position.copy(this.pos);
+    // historia: zona propia, bañista (Siguanaba) y seguidor (Cadejo)
+    this.home = opts.home || null; this.bather = opts.bather || null; this.follower = !!opts.follower;
+    if (opts.yaw != null) this.yaw = opts.yaw;
+    if (this.bather) { this.pos.y = this.bather.y; this.revealT = -1; }
+    this.m.root.position.copy(this.pos); this.m.root.rotation.y = this.yaw;
   }
   get eye() { return tmpV3.set(this.pos.x, this.pos.y + this.cfg.eye, this.pos.z); }
   setOpacity(o) { if (this.m.mats && Math.abs(o - this.opacity) > 0.005) { this.opacity = o; this.m.mats.forEach((m) => { m.opacity = o * (m.userData.base ?? 1); m.depthWrite = !m.userData.noDepth && o > 0.95; }); } }
@@ -310,6 +314,13 @@ class Enemy {
   }
   damage(n, part, dir) {
     if (this.state === 'dead') return false;
+    if (G.level?.story && this.kind === 'llorona') { // los espectros no mueren con machete: solo retroceden
+      this.alert = true; this.lastSeen.copy(player.pos); this.stagger = 0.6; this.flick = 0.4; this.pos.addScaledVector(dir, 0.7);
+      if (this.mode === 'burst') { this.mode = 'freeze'; this.modeT = 0.8; }
+      if (Math.random() < 0.6) this.voice('hurt');
+      return false;
+    }
+    if (G.level?.story && this.kind === 'chupacabras') { this.pos.addScaledVector(dir, 1.1); this.mode = 'freeze'; this.modeT = rand(0.8, 1.5); this.atkCd = 1.2; }
     this.hp -= n; this.alert = true; this.lastSeen.copy(player.pos);
     if (this.mode !== 'burst') this.stagger = this.type === 'cadejo_negro' ? 0.08 : 0.2;
     this.pos.addScaledVector(dir, this.type === 'cadejo_negro' ? 0.04 : 0.15);
@@ -325,7 +336,7 @@ class Enemy {
     for (const p of net.peers.values()) if (p.pos && !p.dead && p.mis === G.missionIdx) { const d = this.pos.distanceTo(p.pos); if (d < bd) { bd = d; best = p; } }
     return best || player;
   }
-  hurt(T, dmg) { if (T === player) hurtPlayer(dmg, this.pos); else net.send({ t: 'hurt', to: T.id, dmg, x: this.pos.x, z: this.pos.z }); }
+  hurt(T, dmg) { if (T === player) hurtPlayer(dmg, this.pos, this.type); else net.send({ t: 'hurt', to: T.id, dmg, x: this.pos.x, z: this.pos.z, src: this.type }); }
   puppet(dt) { // en los clientes la criatura solo imita lo que simula el anfitrión
     const n = this.net;
     if (!n) { this.m.root.position.copy(this.pos); this.animate(dt, 0); return; }
@@ -345,6 +356,41 @@ class Enemy {
     this.voiceT -= dt;
     if (this.voiceT <= 0) { this.voiceT = this.alert ? rand(3, 7) : rand(6, 14); this.voice('idle'); }
     if (this.kind === 'cadejo' && sp > 0.5 && Math.random() < dt * 0.8) audio.chain(this.pos.clone().setY(0.3));
+  }
+  // La Siguanaba: se baña de espaldas en el río hasta que te acercas o la alumbras
+  bathe(dt) {
+    const d = Math.hypot(player.pos.x - this.pos.x, player.pos.z - this.pos.z);
+    if (this.revealT < 0) {
+      this.m.root.position.copy(this.pos); this.m.root.rotation.y = this.yaw; this.animate(dt, 0);
+      const fwd = camera.getWorldDirection(tmpV2), to = tmpV.set(this.pos.x - camera.position.x, this.pos.y + 1.2 - camera.position.y, this.pos.z - camera.position.z).normalize();
+      const lit = player.flash && player.battery > 0 && d < 17 && fwd.dot(to) > 0.97;
+      if (Math.random() < dt * 0.25 && d < 30) audio.drip(this.pos.clone().setY(0));
+      if (d < 9.5 || lit) {
+        this.revealT = 0; this.alert = true; this.voice('alert'); G.shake = 0.5; player.sanity -= 12;
+        legend(settings.gender === 'mujer' ? '«¿Y vos qué venís a ver?»' : '«Vení, mi amor... vení al agua»');
+        this.mode = 'freeze'; this.modeT = 1.2; this.snapT = 0;
+      }
+      return true;
+    }
+    if (this.revealT < 1.3) { // se voltea y sale del agua
+      this.revealT += dt;
+      const want = Math.atan2(player.pos.x - this.pos.x, player.pos.z - this.pos.z);
+      let dy = want - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.yaw += dy * Math.min(1, dt * 9);
+      this.pos.y = this.bather.y * Math.max(0, 1 - this.revealT / 1.3);
+      this.m.root.position.copy(this.pos); this.m.root.rotation.y = this.yaw; this.animate(dt, 0);
+      if (this.revealT >= 1.3) {
+        this.pos.y = 0;
+        if (settings.gender === 'mujer' && !net.on) { this.spare = 0.001; legend('«Andate... vos no sos para mí»'); audio.whisper(this.eye.clone(), 2); player.sanity -= 20; }
+      }
+      return true;
+    }
+    if (this.spare) { // a las mujeres las deja ir: se hunde en el río y desaparece
+      this.spare += dt; this.pos.y = -Math.min(1.8, this.spare * 0.9); this.setOpacity(Math.max(0, 1 - this.spare / 2));
+      this.m.root.position.copy(this.pos); this.animate(dt, 0);
+      if (this.spare > 2.1) { this.state = 'dead'; this.m.hit.forEach((h) => { const i = hitMeshes.indexOf(h); if (i >= 0) hitMeshes.splice(i, 1); }); this.remove(); }
+      return true;
+    }
+    return false;
   }
   die() {
     this.state = 'dead'; this.deadT = 0; this.voice('die'); G.stats.kills++;
@@ -391,6 +437,7 @@ class Enemy {
       return;
     }
     if (net.client) return this.puppet(dt);
+    if (this.bather && this.bathe(dt)) return;
     const T = this.target();
     const toP = tmpV.subVectors(T.pos, this.pos); toP.y = 0;
     const dist = toP.length();
@@ -408,6 +455,11 @@ class Enemy {
       }
     }
     if (this.sees && sanctAt(T.pos.x, T.pos.z) && dist > 3) this.sees = false; // dentro de la iglesia te pierden
+    if (this.home) { // cada leyenda cuida su lugar: fuera de su zona te deja ir
+      const hx = T.pos.x - this.home.x, hz = T.pos.z - this.home.z;
+      if (hx * hx + hz * hz > this.home.r * this.home.r) { this.sees = false; if (this.alert) this.lostT += dt * 4; }
+    }
+    if (this.follower) { this.sees = false; this.alert = !!G.cadejoOn && !T.dead; }
     if (this.sees) {
       if (!this.alert) { this.alert = true; this.voice('alert'); this.mode = 'freeze'; this.modeT = rand(0.6, 1.4); }
       this.lostT = 0; this.lastSeen.copy(T.pos);
@@ -426,7 +478,13 @@ class Enemy {
       }
       if (this.attackT > cfg.windup + 0.5) { this.attackT = 0; this.atkCd = 0.5; this.mode = 'freeze'; this.modeT = rand(0.3, 0.9); }
     } else if (this.alert) {
-      if (dist < cfg.range && this.atkCd <= 0 && !T.dead && !sanctAt(T.pos.x, T.pos.z)) { this.attackT = 0.001; this.struck = false; this.voice('attack'); }
+      if (this.follower) { // el Cadejo no ataca: te sigue a distancia, se detiene cuando te detienes
+        if (!nav.dir(this.pos.x, this.pos.z, mv)) mv.copy(toP).normalize();
+        this.mode = dist < 5.5 ? 'freeze' : 'stalk';
+        speed = dist > 22 ? 6.5 : dist > 10 ? 3.2 : dist > 6.5 ? 1.3 : 0; turn = 4;
+        if (dist > 34) { const p = behindPlayer(14); if (!nav.blocked[nav.idx(p.x, p.z)]) { this.pos.set(p.x, 0, p.z); } }
+        if (T.sprint && dist < 14 && Math.random() < dt * 0.8) this.voice('burst');
+      } else if (dist < cfg.range && this.atkCd <= 0 && !T.dead && !sanctAt(T.pos.x, T.pos.z)) { this.attackT = 0.001; this.struck = false; this.voice('attack'); }
       else {
         this.modeT -= dt;
         if (this.modeT <= 0) this.nextMode(dist);
@@ -438,7 +496,11 @@ class Enemy {
       }
     } else {
       this.wanderT -= dt;
-      if (this.wanderT <= 0) { this.wanderT = rand(2, 6); this.wanderDir = Math.random() * Math.PI * 2; this.idle = Math.random() < 0.45; }
+      if (this.wanderT <= 0) {
+        this.wanderT = rand(2, 6); this.wanderDir = Math.random() * Math.PI * 2; this.idle = Math.random() < 0.45;
+        if (this.home && Math.hypot(this.pos.x - this.home.x, this.pos.z - this.home.z) > this.home.r * 0.45) { this.wanderDir = Math.atan2(this.home.x - this.pos.x, this.home.z - this.pos.z); this.idle = false; }
+      }
+      if (this.follower) this.idle = true;
       if (!this.idle) { speed = cfg.wander; mv.set(Math.sin(this.wanderDir), 0, Math.cos(this.wanderDir)); }
       turn = 1.5;
     }
@@ -462,6 +524,7 @@ class Enemy {
     }
     let targetYaw = this.yaw;
     if (this.attackT > 0 || (this.alert && (dist < 4 || this.mode !== 'stalk'))) targetYaw = Math.atan2(toP.x, toP.z);
+    else if (this.follower && !this.alert && dist < 30) targetYaw = Math.atan2(toP.x, toP.z);
     else if (this.vel.lengthSq() > 0.05) targetYaw = Math.atan2(this.vel.x, this.vel.z);
     let dy = targetYaw - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     this.yaw += dy * Math.min(1, dt * turn);
@@ -665,16 +728,42 @@ function setupPersistent() {
   vm.mGrip = new THREE.Group(); vm.mGrip.add(vm.machete, M.makeFist()); vm.machete.position.set(0, 0.01, -0.02); vm.machete.rotation.x = 0.25;
   vm.pGrip = new THREE.Group(); vm.pGrip.add(vm.phone); const lf = M.makeFist(); lf.position.set(0.02, -0.05, 0.01); vm.pGrip.add(lf);
   vm.phone.rotation.set(0.15, 0.25, 0); vm.phone.scale.setScalar(0.8);
+  { const sm = M.mats().screen; sm.color.setHex(0x000000); sm.map = phoneTex; sm.emissiveMap = phoneTex; sm.emissive.setHex(0xffffff); sm.needsUpdate = true; drawPhone(); }
   vm.root.add(vm.mGrip, vm.pGrip, vm.hands);
   vm.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTex(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, color: 0xffd9a0 }));
   vm.flash.scale.set(0.25, 0.25, 1); vm.flash.visible = false; scene.add(vm.flash);
-  soldier = M.makeSoldier(); scene.add(soldier.root);
-  tpsGuns = { machete: M.makeMachete(), phone: M.makePhone() };
-  tpsGuns.machete.rotation.x = -0.9; soldier.P.gunMount.add(tpsGuns.machete);
-  tpsGuns.phone.rotation.set(-0.3, Math.PI, 0); soldier.P.phoneMount.add(tpsGuns.phone);
+  buildBody();
   specter = new Specter();
 }
 
+// Pantalla del celular: SIN SEÑAL, hora, batería y estática cuando algo se acerca
+const phoneCv = document.createElement('canvas'); phoneCv.width = 128; phoneCv.height = 256;
+const phoneTex = new THREE.CanvasTexture(phoneCv); phoneTex.colorSpace = THREE.SRGBColorSpace;
+let phoneT = 0;
+function drawPhone() {
+  const g = phoneCv.getContext('2d'), w = 128, h = 256, b = Math.max(0, Math.round(player.battery));
+  const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#0e2230'); gr.addColorStop(1, '#020507'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  g.fillStyle = '#d6dee2'; g.font = 'bold 12px sans-serif'; g.textAlign = 'left'; g.fillText('SIN SEÑAL', 8, 18);
+  g.strokeStyle = '#d6dee2'; g.lineWidth = 1.5; g.strokeRect(w - 34, 8, 24, 11); g.fillRect(w - 10, 11, 2, 5);
+  g.fillStyle = b < 20 ? '#e0302a' : '#d6dee2'; g.fillRect(w - 32, 10, 20 * b / 100, 7);
+  const base = G.level?.story ? 23 * 60 + 12 : 2 * 60 + 47, mins = (base + Math.floor(G.time / 12)) % 1440;
+  const hh = Math.floor(mins / 60), mm = mins % 60, h12 = ((hh + 11) % 12) + 1;
+  g.textAlign = 'center'; g.font = 'bold 34px sans-serif'; g.fillStyle = '#eef3f5'; g.fillText(`${h12}:${String(mm).padStart(2, '0')}`, w / 2, 104);
+  g.font = '13px sans-serif'; g.fillStyle = '#9fb0b8'; g.fillText(hh >= 12 ? 'PM' : 'AM', w / 2, 124);
+  g.font = '12px sans-serif'; g.fillStyle = b < 20 ? '#ff5a50' : '#9fb0b8'; g.fillText(`Batería ${b}%`, w / 2, 210);
+  if (G.fear > 0.4) { // interferencia espectral
+    for (let i = 0; i < 12 * G.fear; i++) { g.fillStyle = `rgba(${200 + Math.random() * 55},${Math.random() * 255},${Math.random() * 255},${0.15 + Math.random() * 0.4})`; g.fillRect(0, Math.random() * h, w, 1 + Math.random() * 6); }
+    const img = g.getImageData(0, 0, w, h), d = img.data; for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 120 * G.fear; d[i] += n; d[i + 1] += n; d[i + 2] += n; } g.putImageData(img, 0, 0);
+  }
+  phoneTex.needsUpdate = true;
+}
+function buildBody() { // cuerpo en tercera persona según el género elegido
+  if (soldier) scene.remove(soldier.root);
+  soldier = M.makeSoldier({ female: settings.gender === 'mujer' }); scene.add(soldier.root);
+  tpsGuns = { machete: M.makeMachete(), phone: M.makePhone() };
+  tpsGuns.machete.rotation.x = -0.9; soldier.P.gunMount.add(tpsGuns.machete);
+  tpsGuns.phone.rotation.set(-0.3, Math.PI, 0); soldier.P.phoneMount.add(tpsGuns.phone);
+}
 function makeRain() {
   const n = 2200, pos = new Float32Array(n * 6);
   for (let i = 0; i < n; i++) { const x = rand(-22, 22), y = rand(0, 16), z = rand(-22, 22); pos.set([x, y, z, x + 0.03, y + 0.55, z], i * 6); }
@@ -694,20 +783,25 @@ async function loadMission(idx) {
   scene = new THREE.Scene(); renderPass.scene = scene;
   world.reset(); hitMeshes.length = 0;
   setupPersistent();
-  const L = def.build({ scene, world, q: settings.quality, utils: { mergeGeometries } });
+  const L = def.build({ scene, world, q: settings.quality, utils: { mergeGeometries }, renderer });
   G.level = L;
   world.ceiling = L.ceiling;
   scene.fog = new THREE.FogExp2(L.fog.color, L.fog.density);
   scene.background = new THREE.Color(L.fog.color);
   renderer.toneMappingExposure = L.exposure;
-  hemi.intensity = L.hemi; moon.intensity = L.moon ? 0.2 : 0;
+  hemi.intensity = L.hemi; moon.intensity = L.moon ? (L.moonI ?? 0.2) : 0;
+  scene.add(moon.target);
+  if (L.moonDir) moon.position.copy(L.moonDir).multiplyScalar(80);
+  moon.castShadow = !!L.moonShadow;
+  if (L.moonShadow) { const c = moon.shadow.camera; c.left = c.bottom = -34; c.right = c.top = 34; c.near = 1; c.far = 200; moon.shadow.mapSize.set(2048, 2048); moon.shadow.bias = -0.0006; moon.shadow.normalBias = 0.04; c.updateProjectionMatrix(); }
   rain = L.rain ? makeRain() : null; if (rain) scene.add(rain);
   $('load-bar').style.width = '75%'; await new Promise((r) => setTimeout(r, 30));
   nav.build(L.bounds);
   G.fixtures = L.fixtures.map((f, i) => ({ ...f, seed: Math.random() * 100, val: 1, flickT: 0, i, base: f.intensity, baseColor: new THREE.Color(f.color), glowBase: f.glow?.material?.emissiveIntensity }));
   G.power = L.fixtures.some((f) => f.power === false) ? 0 : 1;
   await preloadGLB();
-  Enemy.nextId = 1; G.enemies = L.enemies.map((e) => new Enemy(e.type, e.x, e.z));
+  Enemy.nextId = 1; G.enemies = L.enemies.map((e) => new Enemy(e.type, e.x, e.z, e));
+  G.lostT = 0; G.cadejoOn = false; G.loops = 0; G.deathCause = null; G.lastHit = null;
   for (const p of net.peers.values()) p.av = null;
   G.items = L.items.map((it) => { if (it.mesh) scene.add(it.mesh); return { ...it, done: false, progress: 0 }; });
   G.pickups = (L.pickups || []).map((p) => { if (p.type === 'ammo') p = { ...p, type: 'battery' }; const m = M.makePickup(p.type); m.position.set(p.x + rand(-0.6, 0.6), 0.15, p.z + rand(-0.6, 0.6)); scene.add(m); return { type: p.type, mesh: m, taken: false }; });
@@ -726,12 +820,14 @@ async function loadMission(idx) {
   $('brief-title').textContent = def.title; $('brief-place').textContent = def.place; $('brief-time').textContent = def.time;
   $('brief-text').textContent = L.intro.map((l) => l[1]).join(' ');
   $('brief-threats').textContent = def.threats || '';
+  $('gender-pick').classList.toggle('hidden', !L.story); markGender();
   showScreen('briefing');
   G.state = 'briefing';
 }
 
 function startMission() {
   audio.init(); audio.startAmbient(G.level.ambient); audio.setReverb(G.level.reverb); audio.setVolume(settings.volume);
+  for (const sd of G.level.sounds || []) audio.loopAt(sd.pos, sd.kind, sd.vol);
   hideScreens(); $('hud').classList.remove('hidden');
   G.state = 'playing';
   lockPointer();
@@ -743,6 +839,7 @@ function startMission() {
 // ------------------------------------------------------------ Guion de misión
 const api = {
   radio: (l) => queueRadio(l),
+  legend: (t) => legend(t),
   scare: (k, o) => scare(k, o),
   spawnWave: (n) => { for (let i = 0; i < n; i++) spawnAtPoint(pick(['cadejo', 'chupacabras', 'llorona', 'cadejo', 'sombreron', 'siguanaba']), true); },
   power: (f) => { G.power = f; audio.buzz(0.8); },
@@ -769,6 +866,39 @@ function nextStage() {
   st.onStart?.(api);
   updateObjectiveText();
 }
+// ------------------------------------------------------------ Historia: el Cadejo y el monte que te regresa al carro
+function updateStory(dt) {
+  const L = G.level; if (!L?.story) return;
+  if (G.lostT > 0) {
+    G.lostT += dt; horror.uniforms.black.value = Math.min(1, G.lostT / 1.4);
+    if (G.lostT > 3.4 && !net.client) restartLoop();
+    return;
+  }
+  const st = G.stage; if (!st?.cadejo || player.dead || net.client) return;
+  if (!G.cadejoOn && player.pos.z < L.townGate + 6) { G.cadejoOn = true; legend('El Cadejo se levanta... y te sigue'); audio.growl(G.enemies.find((e) => e.follower)?.pos.clone().setY(0.8) || player.pos, 1.5); }
+  if (!G.cadejoOn) return;
+  const off = Math.abs(player.pos.x - L.roadX(player.pos.z));
+  if (player.pos.z > L.townGate + 16 || off > 15) {
+    G.lostT = 0.001; legend('Corriste hacia el monte... y el monte te tragó');
+    audio.howl(behindPlayer(10)); audio.stinger(0.7); G.shake = 0.5;
+    if (net.host) net.send({ t: 'loop' });
+  }
+}
+function restartLoop(fromNet) { // el recorrido empieza de nuevo junto al carro
+  const L = G.level;
+  G.lostT = 0; G.cadejoOn = false; G.loops = (G.loops || 0) + 1;
+  if (!net.client) {
+    for (const e of G.enemies) { e.m.hit.forEach((h) => { const i = hitMeshes.indexOf(h); if (i >= 0) hitMeshes.splice(i, 1); }); e.remove(); }
+    G.enemies = L.enemies.map((e) => new Enemy(e.type, e.x, e.z, e));
+  }
+  player.pos.set(L.spawn.x, 0, L.spawn.z); player.vel.set(0, 0, 0); player.yaw = L.spawn.yaw; player.pitch = 0;
+  Object.assign(player, { health: 100, stamina: 100, sanity: Math.max(40, player.sanity - 10), battery: Math.max(player.battery, 60), dead: false });
+  G.triggers.forEach((t) => (t.fired = false));
+  G.stageIdx = -1; G.stage = null; nextStage(); void fromNet;
+  horror.uniforms.black.value = 0;
+  toast(`Vuelta ${G.loops + 1}`);
+  queueRadio([['TÚ', 'No... otra vez el carro. Las intermitentes siguen encendidas.'], ['TÚ', 'Caminé en círculo. El monte me regresó.']]);
+}
 function updateObjectiveText() {
   const st = G.stage; if (!st) return;
   $('obj-text').textContent = st.type === 'survive' ? st.text(Math.ceil(G.surviveT)) : st.text(G.stageCount);
@@ -777,7 +907,9 @@ function updateObjectiveText() {
 function flashObjective() { const o = $('obj'); o.classList.remove('flash'); void o.offsetWidth; o.classList.add('flash'); }
 function updateStage(dt) {
   const st = G.stage; if (!st) return;
-  if (st.type === 'reach') {
+  if (st.type === 'pass') {
+    if (!net.client && targets(true).some((t) => t.pos.z < st.z)) nextStage();
+  } else if (st.type === 'reach') {
     if (!net.client && targets(true).some((t) => Math.hypot(t.pos.x - st.pos.x, t.pos.z - st.pos.z) < st.r)) nextStage();
   } else if (st.type === 'survive') {
     const before = Math.ceil(G.surviveT);
@@ -902,6 +1034,10 @@ function director(dt) {
   if (G.directorT > 0) return;
   G.directorT = rand(22, 45);
   const r = Math.random();
+  if (G.level.story) { // en la historia las criaturas no aparecen de la nada: solo se escuchan
+    if (r < 0.3) scare('whisper'); else if (r < 0.5) audio.wail(null, 0.7, true); else if (r < 0.65) audio.howl(behindPlayer(rand(25, 40))); else if (r < 0.8) scare('specterHall'); else player.flashFlicker = 1.2;
+    return;
+  }
   if (r < 0.18) scare('whisper');
   else if (r < 0.32) scare('wail');
   else if (r < 0.45) scare('footsteps');
@@ -919,14 +1055,16 @@ function respawn() {
   Object.assign(player, { dead: false, health: 60, sanity: 70, stamina: 100, deathT: 0 });
   horror.uniforms.black.value = 0; toast('Despiertas en tierra santa');
 }
-function hurtPlayer(n, from) {
+function hurtPlayer(n, from, src) {
   if (player.dead) return;
+  if (src) G.lastHit = src;
   player.health -= n; G.damageFx = Math.min(1, G.damageFx + n / 30); G.shake = Math.max(G.shake, 0.45);
   audio.hurt(); audio.flesh(player.pos.clone().setY(1.3));
   blood.emit(player.pos.clone().setY(1.3), new V3(0, 1, 0), 1.5, 0x5a0000, 0.8, 12);
-  if (player.health <= 0) killPlayer();
+  if (player.health <= 0) killPlayer(src);
 }
-function killPlayer() {
+function killPlayer(cause) {
+  G.deathCause = cause || G.lastHit || null;
   if (net.on) {
     player.dead = true; player.health = 0; player.deathT = 0; player.respawnT = 8;
     audio.stinger(0.6); legend('Caíste... reaparecerás en la iglesia'); sendState(true);
@@ -994,7 +1132,7 @@ function updatePlayer(dt) {
   player.crouch = lerp(player.crouch, crouching ? 1 : 0, Math.min(1, dt * 10));
   const sprint = keys.ShiftLeft && moving && player.stamina > 1 && !crouching && keys.KeyW;
   player.stamina = clamp(player.stamina + (sprint ? -16 : player.swingT > 0 ? 0 : 15) * dt, 0, 100);
-  const speed = sprint ? 6.6 : crouching ? 1.7 : 3.5;
+  const speed = sprint ? 6.6 : crouching ? 1.7 : 3.5; player.sprint = sprint;
   const fwd = tmpV.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   const right = tmpV2.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
   const wish = new V3();
@@ -1122,7 +1260,8 @@ function updateViewModel(dt) {
   vm.pGrip.rotation.set(-0.35 + (run ? 0.25 : 0), 0.55, 0.1);
   vm.hands.userData.r.position.set(vm.mGrip.position.x + 0.03, vm.mGrip.position.y - 0.08, vm.mGrip.position.z + 0.2);
   vm.hands.userData.l.position.set(vm.pGrip.position.x - 0.02, vm.pGrip.position.y - 0.1, vm.pGrip.position.z + 0.2);
-  M.mats().screen.emissiveIntensity = player.battery > 0 ? 0.12 + player.battery / 600 : 0;
+  M.mats().screen.emissiveIntensity = player.battery > 0 ? 0.35 + player.battery / 400 : 0.02;
+  phoneT -= dt; if (phoneT <= 0) { phoneT = G.fear > 0.4 ? 0.08 : 0.5; drawPhone(); }
   muzzleLight.intensity = 0;
   // soldado en tercera persona
   if (!fps) {
@@ -1187,6 +1326,8 @@ function updateFixtures(dt) {
         v = n > 0.75 ? 1 : n > 0.6 ? 0.3 : 0.02;
       } else if (f.flicker === 'candle') v = 0.75 + Math.sin(T * 9 + f.seed) * 0.08 + Math.sin(T * 23 + f.seed) * 0.06 + Math.random() * 0.08;
       else if (f.flicker === 'flare') v = 0.8 + Math.random() * 0.25;
+      else if (f.flicker === 'blink') v = (T * 1.6) % 1 < 0.5 ? 1 : 0.02;
+      else if (f.flicker === 'steady') v = 0.94 + Math.sin(T * 31 + f.seed) * 0.03;
     }
     if (G.blackout > 0) v = G.blackout < 0.6 ? v * Math.random() : 0;
     f.val = v;
@@ -1235,8 +1376,8 @@ function updateWeather(dt) {
     if (G.flashT > 0) {
       G.flashT -= dt;
       const seq = G.flashSeq, idx = Math.min(seq.length - 1, Math.floor((1 - G.flashT / 0.18) * seq.length));
-      moon.intensity = 0.2 + seq[idx] * 1.2; hemi.intensity = G.level.hemi + seq[idx] * 0.15;
-    } else { moon.intensity = 0.2; hemi.intensity = G.level.hemi; }
+      moon.intensity = (G.level.moonI ?? 0.2) + seq[idx] * 1.2; hemi.intensity = G.level.hemi + seq[idx] * 0.15;
+    } else { moon.intensity = G.level.moonI ?? 0.2; hemi.intensity = G.level.hemi; }
   }
   if (G.level.curtains) G.level.curtains.forEach((c, i) => { c.rotation.z = Math.sin(G.time * 0.8 + i) * 0.03; });
   if (G.gateOpen > 0 && G.gateOpen < 1) { G.gateOpen = Math.min(1, G.gateOpen + dt * 0.4); G.level.gate.position.y = G.gateOpen * (G.level.ceiling - 0.3); }
@@ -1266,7 +1407,7 @@ function updateHUD(dt) {
   const targets = [];
   const st = G.stage;
   if (st?.type === 'collect') G.items.forEach((it) => { if (!it.done && !it.locked && it.id === st.item) targets.push(it.pos); });
-  if (st?.type === 'reach') targets.push(new V3(st.pos.x, 1, st.pos.z));
+  if ((st?.type === 'reach' || st?.type === 'pass') && st.pos) targets.push(new V3(st.pos.x, 1, st.pos.z));
   const wrap = $('markers');
   while (markerEls.length < targets.length) { const d = document.createElement('div'); d.className = 'marker'; d.innerHTML = '<i></i><span></span>'; wrap.appendChild(d); markerEls.push(d); }
   markerEls.forEach((el, i) => {
@@ -1312,6 +1453,8 @@ function frame(now) {
     // disparadores de sustos
     for (const t of G.triggers) if (!t.fired && Math.hypot(t.x - player.pos.x, t.z - player.pos.z) < t.r) { t.fired = true; scare(t.kind); }
     updateFixtures(dt); updateWeather(dt);
+    if (G.level.update) { G.level.update(dt, { player, camera, moon, time: G.time }); if (moon.castShadow) { moon.target.position.set(player.pos.x, 0, player.pos.z); moon.position.copy(G.level.moonDir).multiplyScalar(80).add(moon.target.position); } }
+    if (G.state === 'playing') updateStory(dt);
     blood.update(dt); sparks.update(dt); dust.update(dt);
     updateCamera(dt); updateViewModel(dt); updateFlashlight(dt);
     // miedo: proximidad de criaturas, salud y cordura
@@ -1460,7 +1603,8 @@ net.onMsg('es', (m) => {
   for (const e of G.enemies) if (!seen.has(e.nid) && e.state !== 'dead') { e.missing = (e.missing || 0) + 1; if (e.missing > 15) { e.die(); e.remove(); } }
 });
 net.onMsg('hit', (m) => { if (!net.host) return; const e = G.enemies.find((q) => q.nid === m.nid); if (e && e.state !== 'dead') e.damage(m.dmg, m.crit ? 'head' : 'body', new V3(m.dx, 0, m.dz)); });
-net.onMsg('hurt', (m) => { if (G.state === 'playing' && !player.dead) hurtPlayer(m.dmg, new V3(m.x, 0, m.z)); });
+net.onMsg('hurt', (m) => { if (G.state === 'playing' && !player.dead) hurtPlayer(m.dmg, new V3(m.x, 0, m.z), m.src); });
+net.onMsg('loop', () => { if (net.client && G.level?.story) restartLoop(true); });
 net.onMsg('collect', (m) => { if (net.host && G.items[m.i]) collectItem(G.items[m.i]); });
 net.onMsg('item', (m) => { if (net.client && G.items[m.i] && !G.items[m.i].done) collectItem(G.items[m.i], true); });
 net.onMsg('stage', (m) => { if (!net.client || !G.level) return; while (G.stageIdx < m.idx && (G.state === 'playing' || G.state === 'paused')) nextStage(); });
@@ -1560,9 +1704,21 @@ function pause() {
   audio.ctx?.suspend(); showScreen('pause');
 }
 function resume() { hideScreens(); G.state = 'playing'; audio.ctx?.resume(); lockPointer(); }
+// Destino según la leyenda que te atrapó (texto según el género elegido)
+const FATES = {
+  sombreron: (w) => w ? ['TE LLEVÓ EL SOMBRERÓN', 'Te trenzó el cabello con hilos de plata y te llevó a su cueva cantándote al oído. Nadie volvió a verte.'] : ['EL SOMBRERÓN NO PERDONA', 'A los hombres que rondan su rancho no les canta: los deja tirados en la milpa con el cuello torcido.'],
+  llorona: (w) => [w ? 'TE LLEVÓ LA LLORONA' : 'TE LLEVÓ LA LLORONA', 'Te confundió con uno de sus hijos. Te arrastró hasta el río y desde entonces se oyen dos llantos en el camino.'],
+  siguanaba: (w) => w ? ['TE DEJÓ IR...', 'La Siguanaba te miró con su cara de yegua y te soltó. Pero ya no encontraste el camino.'] : ['DEVORADO POR LA SIGUANABA', 'Te volteó a ver con su cara de yegua... y del hombre que caminaba al pueblo solo quedó la ropa en la orilla del río.'],
+  chupacabras: (w) => [w ? 'DESANGRADA' : 'DESANGRADO', 'El Chupacabras te dejó seco, con dos agujeros en el cuello, junto a las cabras de la granja.'],
+  cadejo_negro: () => ['PERDIDO EN EL MONTE', 'El Cadejo te siguió hasta que el monte te tragó.'],
+  cadejo: () => ['DESPEDAZADO', 'Las cadenas del Cadejo fue lo último que oíste.'],
+};
 function gameOver() {
   G.state = 'dead'; document.exitPointerLock?.();
-  $('dead-text').textContent = pick(['Nadie vendrá a buscarte.', 'Ahora eres uno de ellos.', 'La oscuridad siempre gana.', 'Escucha... ya no estás solo.']);
+  const fate = G.level?.story && FATES[G.deathCause];
+  const f = fate ? fate(settings.gender === 'mujer') : null;
+  $('dead-title').textContent = f ? f[0] : 'HAS MUERTO';
+  $('dead-text').textContent = f ? f[1] : pick(['Nadie vendrá a buscarte.', 'Ahora eres uno de ellos.', 'La oscuridad siempre gana.', 'Escucha... ya no estás solo.']);
   showScreen('dead'); $('hud').classList.add('hidden');
 }
 function winMission() {
@@ -1623,6 +1779,8 @@ $('btn-coop-connect').onclick = async () => {
 $('btn-coop-missions').onclick = () => { buildMissionList(); showScreen('missions'); };
 document.querySelectorAll('.back').forEach((b) => (b.onclick = () => showScreen(b.dataset.to === 'auto' ? settingsBack : b.dataset.to)));
 $('btn-start').onclick = () => startMission();
+function markGender() { document.querySelectorAll('#gender-pick button').forEach((b) => b.classList.toggle('sel', b.dataset.g === settings.gender)); }
+document.querySelectorAll('#gender-pick button').forEach((b) => { b.onclick = () => { settings.gender = b.dataset.g; saveSettings(); markGender(); if (G.level) buildBody(); }; });
 $('btn-resume').onclick = () => resume();
 $('btn-pause-settings').onclick = () => { settingsBack = 'pause'; showScreen('settings'); };
 $('btn-quit').onclick = () => { G.state = 'menu'; if (document.pointerLockElement) document.exitPointerLock(); audio.stopAmbient(); audio.ctx?.resume(); $('hud').classList.add('hidden'); horror.uniforms.black.value = 0; showScreen('menu'); };
