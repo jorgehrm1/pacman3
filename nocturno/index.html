@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NOCTURNO — Operación Réquiem</title>
+<meta name="claude:search" content="Juego de terror y supervivencia en 3D en primera y tercera persona: un soldado con linterna y armas cumple misiones en un cementerio bajo la lluvia, un hospital abandonado y unas catacumbas. Ambiente oscuro, criaturas que te persiguen, apariciones y sustos con sonido 3D. Survival horror, shooter táctico nocturno.">
+<style>
+  :root { --red: #8a0d08; --bone: #d8d2bc; --dim: #8b8676; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; color: var(--bone); font-family: "Courier New", Courier, monospace; user-select: none; }
+  canvas#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
+  .hidden { display: none !important; }
+
+  /* ---------- Pantallas ---------- */
+  .screen { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; z-index: 10;
+    background: radial-gradient(ellipse at center, rgba(20,4,4,0.72) 0%, rgba(0,0,0,0.96) 70%); text-align: center; padding: 24px; }
+  .screen.solid { background: radial-gradient(ellipse at 50% 40%, #1a0606 0%, #050202 55%, #000 100%); }
+  .screen > * { position: relative; z-index: 1; }
+  .screen.solid::before { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; opacity: .12;
+    background-image: repeating-linear-gradient(0deg, rgba(255,255,255,.05) 0 1px, transparent 1px 3px); animation: scan 8s linear infinite; }
+  @keyframes scan { to { background-position: 0 300px; } }
+  h1.title { font-family: "Times New Roman", Georgia, serif; font-size: clamp(56px, 11vw, 150px); letter-spacing: .18em; color: #c9c2a8; font-weight: 400;
+    text-shadow: 0 0 2px #000, 0 0 30px rgba(140,10,5,.65), 3px 0 rgba(160,0,0,.5), -3px 0 rgba(0,60,90,.35); animation: flick 6s infinite; }
+  @keyframes flick { 0%,92%,100% { opacity: 1; transform: none; } 93% { opacity: .2; transform: translateX(4px) skewX(8deg); } 94% { opacity: 1; } 96% { opacity: .5; transform: translateX(-3px); } 97% { opacity: 1; } }
+  .subtitle { letter-spacing: .6em; color: var(--red); font-weight: bold; font-size: 15px; margin-top: -10px; text-shadow: 0 0 12px rgba(200,0,0,.6); }
+  .tag { color: var(--dim); font-size: 13px; max-width: 560px; line-height: 1.6; font-style: italic; }
+  .menu-btns { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; min-width: 300px; }
+  button { font-family: inherit; background: rgba(0,0,0,.5); color: var(--bone); border: 1px solid #3a2a26; padding: 12px 26px; font-size: 16px; letter-spacing: .25em; cursor: pointer; transition: all .15s; text-transform: uppercase; }
+  button:hover:not(:disabled) { background: rgba(120,10,6,.35); border-color: var(--red); color: #fff; letter-spacing: .32em; box-shadow: 0 0 22px rgba(140,10,5,.4); }
+  button:disabled { opacity: .35; cursor: not-allowed; }
+  h2 { font-family: "Times New Roman", serif; font-weight: 400; letter-spacing: .3em; font-size: 34px; color: #cfc8ae; }
+  .mission { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; text-align: left; width: min(560px, 90vw); padding: 18px 22px; }
+  .mission .mt { font-size: 20px; letter-spacing: .3em; }
+  .mission .mp { font-size: 12px; color: var(--dim); letter-spacing: .1em; text-transform: none; }
+  .mission .done { font-size: 11px; color: #6a9a5a; } .mission .lock { font-size: 11px; color: var(--red); }
+  #mission-list { display: flex; flex-direction: column; gap: 10px; }
+  .panel { background: rgba(0,0,0,.55); border: 1px solid #2c2220; padding: 22px 30px; max-width: 640px; text-align: left; line-height: 1.7; font-size: 14px; }
+  .panel label { display: grid; grid-template-columns: 210px 1fr 50px; align-items: center; gap: 12px; margin: 10px 0; }
+  .panel table { border-collapse: collapse; width: 100%; } .panel td { padding: 4px 12px; border-bottom: 1px solid #1d1716; } .panel td:first-child { color: #e0c070; white-space: nowrap; }
+  input[type=range] { accent-color: var(--red); } select { background: #111; color: var(--bone); border: 1px solid #333; padding: 4px; font-family: inherit; }
+  .warn-ico { font-size: 46px; color: var(--red); }
+  #loading .bar { width: min(420px, 80vw); height: 3px; background: #1a1010; } #load-bar { height: 100%; width: 0; background: var(--red); transition: width .3s; box-shadow: 0 0 10px var(--red); }
+  #briefing .meta { color: var(--dim); letter-spacing: .2em; font-size: 13px; }
+  #brief-text { max-width: 640px; line-height: 1.8; font-size: 15px; }
+  .blink { animation: blink 1.4s infinite; color: var(--dim); font-size: 13px; letter-spacing: .3em; } @keyframes blink { 50% { opacity: .2; } }
+  #dead h1 { font-family: "Times New Roman", serif; color: #9a0f0a; font-size: clamp(50px, 9vw, 120px); letter-spacing: .2em; font-weight: 400; text-shadow: 0 0 40px rgba(200,0,0,.6); animation: flick 3s infinite; }
+  #win-stats { display: flex; gap: 40px; } #win-stats div { display: flex; flex-direction: column; color: var(--dim); font-size: 12px; letter-spacing: .2em; } #win-stats b { font-size: 34px; color: var(--bone); }
+  #win-text { max-width: 620px; font-style: italic; line-height: 1.8; color: #b8b09a; }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; text-shadow: 0 0 4px #000, 0 0 2px #000; }
+  #obj { position: absolute; top: 26px; left: 30px; max-width: 460px; border-left: 2px solid var(--red); padding: 6px 14px; background: linear-gradient(90deg, rgba(0,0,0,.55), transparent); }
+  #obj.flash { animation: objf 1.6s; } @keyframes objf { 0%,40% { background: linear-gradient(90deg, rgba(140,10,5,.6), transparent); } }
+  #obj-mission { font-size: 11px; letter-spacing: .3em; color: var(--dim); } #obj-text { font-size: 15px; margin-top: 4px; }
+  #crosshair { --gap: 6px; position: absolute; left: 50%; top: 50%; width: 0; height: 0; transition: opacity .1s; }
+  #crosshair i { position: absolute; background: rgba(230,225,205,.9); box-shadow: 0 0 2px #000; }
+  #crosshair i:nth-child(1) { width: 2px; height: 8px; left: -1px; top: calc(-8px - var(--gap)); } #crosshair i:nth-child(2) { width: 2px; height: 8px; left: -1px; top: var(--gap); }
+  #crosshair i:nth-child(3) { width: 8px; height: 2px; top: -1px; left: calc(-8px - var(--gap)); } #crosshair i:nth-child(4) { width: 8px; height: 2px; top: -1px; left: var(--gap); }
+  #crosshair i:nth-child(5) { width: 2px; height: 2px; left: -1px; top: -1px; }
+  #hitmarker { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; margin: -13px; opacity: 0; }
+  #hitmarker::before, #hitmarker::after { content: ""; position: absolute; left: 12px; top: 0; width: 2px; height: 26px; background: #fff; transform: rotate(45deg); }
+  #hitmarker::after { transform: rotate(-45deg); }
+  #hitmarker.kill::before, #hitmarker.kill::after { background: #d01a10; }
+  #hitmarker.show { animation: hm .3s; } @keyframes hm { 0% { opacity: 1; transform: scale(1.3); } 100% { opacity: 0; transform: scale(1); } }
+  #prompt { position: absolute; left: 50%; top: 60%; transform: translateX(-50%); font-size: 15px; letter-spacing: .15em; opacity: 0; transition: opacity .15s; background: rgba(0,0,0,.5); padding: 6px 14px; }
+  #progress { position: absolute; left: 50%; top: calc(60% + 40px); transform: translateX(-50%); width: 220px; height: 4px; background: rgba(255,255,255,.12); opacity: 0; }
+  #progress div { height: 100%; width: 0; background: #d0c890; }
+  #subs { position: absolute; left: 50%; bottom: 120px; transform: translateX(-50%); max-width: 760px; text-align: center; font-size: 16px; line-height: 1.5; opacity: 0; transition: opacity .4s; background: rgba(0,0,0,.45); padding: 8px 16px; }
+  #subs b { color: #e0c070; }
+  #stats-l { position: absolute; left: 30px; bottom: 30px; width: 260px; }
+  .stat { margin-top: 8px; } .stat span { font-size: 10px; letter-spacing: .3em; color: var(--dim); } .stat .b { height: 5px; background: rgba(255,255,255,.1); margin-top: 3px; }
+  .stat .b div { height: 100%; transition: width .2s; }
+  #hp-bar { background: linear-gradient(90deg, #6a0a06, #b8261a); } #st-bar { background: #a8a48a; } #sa-bar { background: #5a6aa0; }
+  #stats-r { position: absolute; right: 34px; bottom: 30px; text-align: right; }
+  #wname { font-size: 12px; letter-spacing: .3em; color: var(--dim); }
+  #ammo { font-size: 46px; font-weight: bold; letter-spacing: .05em; } #ammo small { font-size: 20px; color: var(--dim); } #ammo.low { color: #c0302a; }
+  #reload-hint { font-size: 12px; letter-spacing: .3em; color: #e0c070; opacity: 0; }
+  .bat { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-top: 6px; font-size: 10px; letter-spacing: .3em; color: var(--dim); }
+  .bat .b { width: 90px; height: 8px; border: 1px solid #777; padding: 1px; } #bat-bar { height: 100%; background: #cfc9a8; }
+  #view-ind { position: absolute; right: 34px; top: 30px; font-size: 11px; letter-spacing: .25em; color: var(--dim); }
+  #sanity-warn { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); color: #7080c0; letter-spacing: .5em; font-size: 13px; opacity: 0; }
+  #toast { position: absolute; left: 50%; top: 66%; transform: translateX(-50%); font-size: 13px; letter-spacing: .3em; color: #c8d0a0; opacity: 0; transition: opacity .3s; }
+  .marker { position: absolute; left: 0; top: 0; display: none; }
+  .marker i { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border: 2px solid #e0c070; transform: rotate(45deg); background: rgba(224,192,112,.15); box-shadow: 0 0 8px rgba(224,192,112,.6); }
+  .marker span { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); font-size: 11px; color: #e0c070; white-space: nowrap; }
+  .marker.edge i { border-color: #c0302a; }
+  #face { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  #facecv { height: 100vh; filter: contrast(1.4) blur(.6px); }
+</style>
+<script type="importmap">
+  { "imports": { "three": "./lib/three.module.min.js", "three/addons/": "./lib/addons/" } }
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud" class="hidden">
+  <div id="obj"><div id="obj-mission"></div><div id="obj-text"></div></div>
+  <div id="markers"></div>
+  <div id="crosshair"><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="hitmarker"></div>
+  <div id="prompt"></div>
+  <div id="progress"><div></div></div>
+  <div id="subs"></div>
+  <div id="sanity-warn">TU MENTE SE QUIEBRA</div>
+  <div id="toast"></div>
+  <div id="view-ind"></div>
+  <div id="stats-l">
+    <div class="stat"><span>SALUD</span><div class="b"><div id="hp-bar"></div></div></div>
+    <div class="stat"><span>RESISTENCIA</span><div class="b"><div id="st-bar"></div></div></div>
+    <div class="stat"><span>CORDURA</span><div class="b"><div id="sa-bar"></div></div></div>
+  </div>
+  <div id="stats-r">
+    <div id="wname"></div>
+    <div id="ammo"></div>
+    <div id="reload-hint"></div>
+    <div class="bat">LINTERNA [F] <div class="b"><div id="bat-bar"></div></div></div>
+  </div>
+</div>
+<div id="face" class="hidden"><canvas id="facecv"></canvas></div>
+
+<div id="warning" class="screen solid">
+  <div class="warn-ico">⚠</div>
+  <h2>ADVERTENCIA</h2>
+  <div class="panel">
+    Este juego contiene <b>violencia</b>, <b>imágenes perturbadoras</b>, <b>sustos repentinos</b> con sonido fuerte y <b>luces intermitentes</b> (relámpagos, lámparas parpadeando).<br><br>
+    Si eres sensible a la luz intermitente o tienes antecedentes de epilepsia fotosensible, activa <b>“Reducir destellos y sustos visuales”</b> en Ajustes antes de jugar.<br><br>
+    Usa audífonos para la experiencia completa: el sonido es posicional en 3D.
+  </div>
+  <button id="btn-accept">Entiendo — continuar</button>
+</div>
+
+<div id="menu" class="screen solid hidden">
+  <h1 class="title">NOCTURNO</h1>
+  <div class="subtitle">OPERACIÓN RÉQUIEM</div>
+  <div class="tag">San Judas guardó silencio hace tres noches. Las comunicaciones del escuadrón Bravo terminaron con un solo grito. Eres lo que queda.</div>
+  <div class="menu-btns">
+    <button id="btn-play">Campaña</button>
+    <button id="btn-settings">Ajustes</button>
+    <button id="btn-controls">Controles</button>
+  </div>
+</div>
+
+<div id="missions" class="screen solid hidden">
+  <h2>MISIONES</h2>
+  <div id="mission-list"></div>
+  <button class="back" data-to="menu">Volver</button>
+</div>
+
+<div id="settings" class="screen solid hidden">
+  <h2>AJUSTES</h2>
+  <div class="panel">
+    <label>Sensibilidad del ratón <input id="set-sens" type="range" min="0.2" max="3" step="0.05"><span id="sens-val"></span></label>
+    <label>Campo de visión <input id="set-fov" type="range" min="60" max="100" step="1"><span id="fov-val"></span></label>
+    <label>Volumen <input id="set-vol" type="range" min="0" max="1" step="0.05"><span></span></label>
+    <label>Calidad gráfica <select id="set-quality"><option value="high">Alta (sombras + bloom)</option><option value="low">Baja (rendimiento)</option></select><span></span></label>
+    <label>Reducir destellos y sustos visuales <input id="set-flash" type="checkbox"><span></span></label>
+    <div style="color:var(--dim);font-size:12px">La calidad de texturas se aplica al recargar la página.</div>
+  </div>
+  <button class="back" data-to="auto">Volver</button>
+</div>
+
+<div id="controls" class="screen solid hidden">
+  <h2>CONTROLES</h2>
+  <div class="panel"><table>
+    <tr><td>W A S D</td><td>Moverse</td></tr>
+    <tr><td>Ratón</td><td>Mirar · Clic izquierdo: disparar · Clic derecho: apuntar</td></tr>
+    <tr><td>Shift</td><td>Correr (consume resistencia)</td></tr>
+    <tr><td>Ctrl / C</td><td>Agacharse (más silencioso)</td></tr>
+    <tr><td>Espacio</td><td>Saltar</td></tr>
+    <tr><td>V</td><td>Cambiar entre 1ª y 3ª persona</td></tr>
+    <tr><td>F</td><td>Encender / apagar linterna</td></tr>
+    <tr><td>R</td><td>Recargar</td></tr>
+    <tr><td>1 / 2 / Q / Rueda</td><td>Pistola / Escopeta</td></tr>
+    <tr><td>E</td><td>Interactuar (mantener para generadores y altar)</td></tr>
+    <tr><td>Esc</td><td>Pausa</td></tr>
+  </table>
+  <br>La oscuridad drena tu <b>cordura</b>: mantén la linterna encendida y busca baterías. Correr y disparar atrae a las criaturas; agacharte te oculta. Apunta a la cabeza.</div>
+  <button class="back" data-to="menu">Volver</button>
+</div>
+
+<div id="loading" class="screen solid hidden">
+  <h2 id="load-title"></h2>
+  <div class="bar"><div id="load-bar"></div></div>
+  <div class="blink">GENERANDO ESCENARIO...</div>
+</div>
+
+<div id="briefing" class="screen solid hidden">
+  <div class="meta">INFORME DE MISIÓN</div>
+  <h2 id="brief-title"></h2>
+  <div class="meta"><span id="brief-place"></span> · <span id="brief-time"></span></div>
+  <div id="brief-text"></div>
+  <button id="btn-start">Desplegar</button>
+  <div class="blink">PULSA ENTER O “DESPLEGAR”</div>
+</div>
+
+<div id="pause" class="screen hidden">
+  <h2>PAUSA</h2>
+  <div class="menu-btns">
+    <button id="btn-resume">Continuar</button>
+    <button id="btn-pause-settings">Ajustes</button>
+    <button id="btn-quit">Abandonar misión</button>
+  </div>
+</div>
+
+<div id="dead" class="screen hidden">
+  <h1>HAS MUERTO</h1>
+  <div class="tag" id="dead-text"></div>
+  <div class="menu-btns">
+    <button id="btn-retry">Reintentar</button>
+    <button id="btn-dead-menu">Menú principal</button>
+  </div>
+</div>
+
+<div id="win" class="screen hidden">
+  <h2 id="win-title"></h2>
+  <div id="win-text"></div>
+  <div id="win-stats"></div>
+  <div id="win-final" class="subtitle">CAMPAÑA COMPLETADA</div>
+  <div class="menu-btns">
+    <button id="btn-next">Siguiente misión</button>
+    <button id="btn-win-menu">Menú principal</button>
+  </div>
+</div>
+
+<script type="module" src="./js/game.js"></script>
+</body>
+</html>
