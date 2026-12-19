@@ -50,6 +50,37 @@ function gableRoof(w, d, h, mat) {
 // ============================================================
 // MISIÓN 1 — CEMENTERIO
 // ============================================================
+
+// Capilla / altar: lugar sagrado donde las criaturas no pueden entrar
+function shrine(ctx, fixtures, g, p, H) {
+  const { scene, world } = ctx;
+  const wd = g.wallDir(p.c, p.r) || { dc: 0, dr: -1, ry: 0 };
+  const cell = 3, wx = p.x + wd.dc * (cell / 2 - 0.45), wz = p.z + wd.dr * (cell / 2 - 0.45);
+  const grp = new THREE.Group(); grp.position.set(wx, 0, wz); grp.rotation.y = wd.ry; scene.add(grp);
+  const altarM = M.mats().wood;
+  const altar = shadowed(new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.95, 0.6), altarM)); altar.position.y = 0.475; grp.add(altar);
+  const cloth = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.04, 0.66), M.mats().sheet); cloth.position.y = 0.97; grp.add(cloth);
+  const hw = Math.abs(wd.dc) ? 0.32 : 0.78, hd = Math.abs(wd.dc) ? 0.78 : 0.32;
+  world.box(wx - hw, 0, wz - hd, wx + hw, 1, wz + hd);
+  // cruz dorada en la pared con un leve resplandor
+  const gold = new THREE.MeshStandardMaterial({ color: 0x8a6a2a, metalness: 0.9, roughness: 0.35, emissive: 0x3a2408, emissiveIntensity: 1 });
+  const v = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.8, 0.04), gold); v.position.set(0, 1.75, -0.28); grp.add(v);
+  const h = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.07, 0.04), gold); h.position.set(0, 1.95, -0.28); grp.add(h);
+  // virgen: figura de bulto con manto azul
+  const robe = new THREE.MeshStandardMaterial({ color: 0x2a4a6a, roughness: 0.6 });
+  const fig = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [0.12, 0], [0.1, 0.25], [0.07, 0.42], [0.05, 0.47], [0, 0.5]].map(([x, y]) => new THREE.Vector2(x, y)), 14), robe);
+  fig.position.set(0.5, 0.99, 0); grp.add(fig);
+  const hd2 = new THREE.Mesh(new THREE.SphereGeometry(0.04, 10, 8), M.mats().candle); hd2.position.set(0.5, 1.52, 0.01); grp.add(hd2);
+  // veladoras
+  let flame = null;
+  for (let i = 0; i < 7; i++) { const c = M.makeCandle(0.08 + (i % 3) * 0.05); c.position.set(-0.6 + i * 0.13, 0.99, 0.12 + (i % 2) * 0.1); grp.add(c); flame = flame || c.userData.flame; }
+  for (let i = 0; i < 2; i++) { const k = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.35, 0.3), altarM); k.position.set(0, 0.17, 1.2 + i * 0.7); grp.add(k); }
+  const fp = new THREE.Vector3(-0.2, 1.3, 0.4).applyAxisAngle(new THREE.Vector3(0, 1, 0), wd.ry).add(grp.position);
+  fixtures.push({ pos: fp, color: 0xffa050, intensity: 7, distance: 10, flicker: 'candle', glow: flame });
+  writing(scene, 'SANTUARIO', p.x + wd.dc * (cell / 2 - 0.02), 2.35, p.z + wd.dr * (cell / 2 - 0.02), wd.ry, 1.8);
+  return { x: p.x, z: p.z, r: 3.3, name: 'Capilla' };
+}
+
 function buildCemetery(ctx) {
   const { scene, world, q } = ctx;
   const rng = mulberry(1337);
@@ -103,7 +134,23 @@ function buildCemetery(ctx) {
 
   // Mausoleos
   const mausoleums = [[-30, -12, 0], [32, 14, 2], [-26, 30, 0], [28, -26, 2], [-44, -36, 0]];
-  const keep = (x, z, r) => mausoleums.every(([mx, mz]) => Math.hypot(x - mx, z - mz) > r) && Math.hypot(x - CH.x, z - CH.z) > 14;
+  const ERM = { x: 30, z: 42 };
+  const keep = (x, z, r) => mausoleums.every(([mx, mz]) => Math.hypot(x - mx, z - mz) > r) && Math.hypot(x - CH.x, z - CH.z) > 14 && Math.hypot(x - ERM.x, z - ERM.z) > 7;
+  { // ermita: capillita abierta con veladoras
+    const w = 4.4, d = 5, h = 3.4, x = ERM.x, z = ERM.z;
+    localBox(ctx, x, z, 0, 0, -d / 2, w, 0.4, h, 0, stoneBig);
+    localBox(ctx, x, z, 0, -w / 2, 0, 0.4, d, h, 0, stoneBig);
+    localBox(ctx, x, z, 0, w / 2, 0, 0.4, d, h, 0, stoneBig);
+    const rf = gableRoof(w + 0.8, d + 0.8, 1.6, pbr('stone', q, 3, 3, { color: 0x4f5a58 })); rf.position.set(x, h, z); scene.add(rf);
+    const cr = shadowed(new THREE.Mesh(M.tombGeos().cross, stone)); cr.position.set(x, h + 1.5, z + d / 2); scene.add(cr);
+    localBox(ctx, x, z, 0, 0, -d / 2 + 0.7, 1.6, 0.6, 1.0, 0, M.mats().wood);
+    const robe = new THREE.MeshStandardMaterial({ color: 0x2a4a6a, roughness: 0.6 });
+    const fig = new THREE.Mesh(new THREE.LatheGeometry([[0, 0], [0.16, 0], [0.13, 0.35], [0.09, 0.6], [0.06, 0.66], [0, 0.7]].map(([a, b]) => new THREE.Vector2(a, b)), 14), robe); fig.position.set(x, 1.0, z - d / 2 + 0.6); scene.add(fig);
+    let fl = null;
+    for (let i = 0; i < 9; i++) { const c = M.makeCandle(0.08 + (i % 3) * 0.06); c.position.set(x - 0.7 + i * 0.17, 1.0, z - d / 2 + 0.95 + (i % 2) * 0.12); scene.add(c); fl = fl || c.userData.flame; }
+    const floorE = new THREE.Mesh(new THREE.PlaneGeometry(w, d), pbr('flagstone', q, 1, 1)); floorE.rotation.x = -Math.PI / 2; floorE.position.set(x, 0.02, z); floorE.receiveShadow = true; scene.add(floorE);
+    fixtures.push({ pos: new THREE.Vector3(x, 1.5, z - d / 2 + 1.3), color: 0xffa050, intensity: 7, distance: 12, flicker: 'candle', glow: fl });
+  }
   for (const [x, z, qd] of mausoleums) {
     const w = 5, d = 6, h = 3.6;
     localBox(ctx, x, z, qd, 0, -d / 2, w, 0.4, h, 0, stoneBig);
@@ -189,13 +236,14 @@ function buildCemetery(ctx) {
 
   const spawnPoints = [];
   for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; spawnPoints.push({ x: Math.cos(a) * 50, z: Math.sin(a) * 45 }); }
-  const enemies = [[-20, 14, 'walker'], [18, 6, 'walker'], [-34, 30, 'walker'], [38, -14, 'walker'], [-10, -16, 'walker'], [24, 30, 'walker'], [-44, -10, 'crawler'], [12, -30, 'walker'], [42, 20, 'runner']].map(([x, z, type]) => ({ x, z, type }));
+  const enemies = [[-20, 14, 'cadejo'], [18, 6, 'llorona'], [-34, 30, 'sombreron'], [38, -14, 'cadejo'], [-10, -16, 'siguanaba'], [24, 30, 'chupacabras'], [-44, -10, 'chupacabras'], [12, -30, 'cadejo'], [42, 20, 'llorona'], [-40, 44, 'sombreron']].map(([x, z, type]) => ({ x, z, type }));
 
   return {
     surface: 'mud', ambient: 'rain', reverb: 0.25, rain: true, lightning: true, moon: true,
-    fog: { color: 0x05070a, density: 0.05 }, exposure: 1.0, hemi: 0.06, ceiling: null,
+    fog: { color: 0x0b1e24, density: 0.045 }, exposure: 1.1, hemi: 0.14, ceiling: null,
     bounds: { minX: -L, maxX: L, minZ: -L, maxZ: L },
     spawn: { x: 0, z: 52, yaw: 0 },
+    sanctuaries: [{ x: CH.x, z: CH.z, r: 6.6, name: 'Capilla de San Judas' }, { x: ERM.x, z: ERM.z, r: 3.4, name: 'Ermita de la Virgen' }],
     fixtures, items, enemies, spawnPoints, graves,
     triggers: [
       { x: 0, z: 36, r: 5, kind: 'whisper' },
@@ -207,7 +255,9 @@ function buildCemetery(ctx) {
     intro: [
       ['MANDO', 'Sargento, aquí Mando. El escuadrón Bravo dejó de transmitir hace dos horas en el camposanto de San Judas.'],
       ['MANDO', 'Recupere sus placas de identificación. Busque las bengalas rojas.'],
-      ['MANDO', 'Y sargento... lo que sea que haya allá abajo, no deje que lo toque.'],
+      ['MANDO', 'Los vecinos hablan de un perro negro de ojos rojos que arrastra cadenas... el Cadejo. Y de una mujer de blanco que llora entre las tumbas.'],
+      ['MANDO', 'Dicen que un hombrecito de sombrero enorme toca guitarra entre las tumbas. Y que una mujer de pelo largo llama a los hombres... no le vea la cara.'],
+      ['MANDO', 'Solo lleva un machete y su celular. Si oye cadenas, llanto o una guitarra... corra a la capilla o a la ermita. Ahí no entran.'],
     ],
     stages: [
       {
@@ -220,7 +270,7 @@ function buildCemetery(ctx) {
       },
       { type: 'reach', pos: { x: CH.x, z: CH.z + 3 }, r: 5, text: () => 'Llega a la capilla para la extracción', onStart(api) { api.spawnWave(4); } },
       {
-        type: 'survive', time: 60, spawnEvery: 2.8, maxAlive: 12, types: ['walker', 'walker', 'runner', 'crawler'],
+        type: 'survive', time: 60, spawnEvery: 2.8, maxAlive: 12, types: ['cadejo', 'cadejo', 'chupacabras', 'llorona', 'sombreron', 'siguanaba'],
         text: (t) => `Resiste hasta que llegue el helicóptero: ${t}s`,
         onStart(api) { api.radio([['PILOTO', 'Eco-Uno a tierra: sesenta segundos. ¡Aguanten!'], ['MANDO', 'Están saliendo de la tierra, sargento. Todos ellos.']]); api.scare('scream'); },
       },
@@ -275,7 +325,7 @@ function buildGrid(ctx, map, cell, wallH, wallMat, floorMat, ceilMat) {
 const HOSPITAL = [
   '########################',
   '#S....#.....b...#..A..G#',
-  '#.....D..B...B..#.L....#',
+  '#.P...D..B...B..#.L....#',
   '#..L..#....L....D......#',
   '#.....#..B...B..#..M...#',
   '##D####....Z....###D####',
@@ -289,7 +339,7 @@ const HOSPITAL = [
   '#..L..####D#####.#.....#',
   '##D##.....X......#X##D##',
   '#H...Z..L.....A...Z....#',
-  '#..K.............#..L.E#',
+  '#.PK.............#..L.E#',
   '########################',
 ];
 function buildHospital(ctx) {
@@ -329,18 +379,20 @@ function buildHospital(ctx) {
   const exit = mk('E')[0];
   const lift = new THREE.Mesh(new THREE.BoxGeometry(2.2, 2.6, 0.1), M.mats().metal); lift.position.set(exit.x, 1.3, exit.z + cell / 2 - 0.06); scene.add(lift);
 
-  const pickups = [...mk('H').map((p) => ({ type: 'health', ...p })), ...mk('A').map((p) => ({ type: 'ammo', ...p })), ...mk('K').map((p) => ({ type: 'battery', ...p }))];
+  const pickups = [...mk('H').map((p) => ({ type: 'health', ...p })), ...mk('A').map((p) => ({ type: 'battery', ...p })), ...mk('K').map((p) => ({ type: 'battery', ...p }))];
   const kinds = ['lightsOut', 'specterRush', 'ambush', 'slam'];
   const triggers = mk('X').map((p, i) => ({ x: p.x, z: p.z, r: 2.5, kind: kinds[i % kinds.length] }));
   const s = mk('S')[0];
   return {
-    surface: 'tile', ambient: 'hospital', reverb: 0.55, fog: { color: 0x020303, density: 0.07 }, exposure: 1.05, hemi: 0.025, ceiling: H,
+    surface: 'tile', ambient: 'hospital', reverb: 0.55, fog: { color: 0x06120f, density: 0.065 }, exposure: 1.1, hemi: 0.06, ceiling: H,
     bounds: g.bounds, spawn: { x: s.x, z: s.z, yaw: Math.PI }, fixtures, items, pickups, triggers, curtains,
-    enemies: mk('Z').map((p, i) => ({ x: p.x, z: p.z, type: i % 3 === 2 ? 'crawler' : i % 4 === 1 ? 'runner' : 'walker' })),
+    sanctuaries: mk('P').map((p) => shrine(ctx, fixtures, g, p, H)),
+    enemies: mk('Z').map((p, i) => ({ x: p.x, z: p.z, type: ['llorona', 'cadejo', 'chupacabras', 'siguanaba', 'sombreron', 'llorona', 'cadejo'][i % 7] })),
     spawnPoints: [...mk('Z'), ...mk('.').filter((_, i) => i % 9 === 0)].map((p) => ({ x: p.x, z: p.z })),
     intro: [
       ['MANDO', 'El rastro nos lleva al Hospital Santa Lucía. La plaga empezó en el Pabellón 13.'],
       ['MANDO', 'No hay electricidad. Active los tres generadores de emergencia para abrir el ascensor de carga.'],
+      ['MANDO', 'Las enfermeras que escaparon juran que una mujer de blanco recorre los pasillos buscando a sus hijos.'],
       ['MANDO', 'Los generadores hacen ruido, sargento. Mucho ruido.'],
     ],
     stages: [
@@ -355,9 +407,9 @@ function buildHospital(ctx) {
           if (n === 3) api.radio([['MANDO', 'Energía restablecida. Vaya al ascensor de carga, ¡ya!']]);
         },
       },
-      { type: 'reach', pos: { x: exit.x, z: exit.z }, r: 2.5, text: () => 'Llega al ascensor de carga' },
+      { type: 'reach', pos: { x: exit.x, z: exit.z }, r: 2.5, text: () => 'Llega al ascensor de carga', onStart(api) { api.scare('wail'); } },
       {
-        type: 'survive', time: 40, spawnEvery: 2.5, maxAlive: 10, types: ['walker', 'runner', 'crawler', 'walker'],
+        type: 'survive', time: 40, spawnEvery: 2.5, maxAlive: 10, types: ['llorona', 'cadejo', 'chupacabras', 'siguanaba', 'sombreron'],
         text: (t) => `Defiende la posición hasta que baje el ascensor: ${t}s`,
         onStart(api) { api.radio([['MANDO', 'El ascensor está en el sótano. Cuarenta segundos.']]); api.scare('lightsOut'); },
       },
@@ -372,7 +424,7 @@ function buildHospital(ctx) {
 const OSSUARY = [
   '##########################',
   '#S..c#.......k......#...F#',
-  '#....D...c......c...D..c.#',
+  '#....D...c......c...D.Pc.#',
   '#..k.#..####.####...#....#',
   '###.##..#..k...#....###.##',
   '#......X#.......#.X......#',
@@ -380,7 +432,7 @@ const OSSUARY = [
   '#...k...#.......#...k....#',
   '###.##..#..c.c..#...##.###',
   '#....#..####D####...#....#',
-  '#.F..D......X.......D..c.#',
+  '#.FP.D......X.......D..c.#',
   '#..c.#..k........k..#....#',
   '######.####.##.####.######',
   '#.......c.......c....F..E#',
@@ -450,17 +502,19 @@ function buildOssuary(ctx) {
   const s = mk('S')[0];
   const kinds = ['specterHall', 'ambush', 'faceFlash', 'whisper', 'specterRush'];
   return {
-    surface: 'stone', ambient: 'catacomb', reverb: 0.8, fog: { color: 0x030201, density: 0.085 }, exposure: 1.05, hemi: 0.02, ceiling: H,
+    surface: 'stone', ambient: 'catacomb', reverb: 0.8, fog: { color: 0x0a0d0d, density: 0.08 }, exposure: 1.1, hemi: 0.05, ceiling: H,
     bounds: g.bounds, spawn: { x: s.x, z: s.z, yaw: Math.PI }, fixtures, items,
-    pickups: [...mk('.').filter((_, i) => i % 23 === 5).map((p, i) => ({ type: ['ammo', 'health', 'battery'][i % 3], x: p.x, z: p.z }))],
+    sanctuaries: mk('P').map((p) => shrine(ctx, fixtures, g, p, H)),
+    pickups: [...mk('.').filter((_, i) => i % 23 === 5).map((p, i) => ({ type: ['battery', 'health', 'battery'][i % 3], x: p.x, z: p.z }))],
     triggers: mk('X').map((p, i) => ({ x: p.x, z: p.z, r: 2.5, kind: kinds[i % kinds.length] })),
-    enemies: [...mk('k').map((p, i) => ({ x: p.x, z: p.z + 0.5, type: i % 3 === 0 ? 'crawler' : 'walker' })), { x: R.x, z: R.z + 3, type: 'brute' }],
+    enemies: [...mk('k').map((p, i) => ({ x: p.x, z: p.z + 0.5, type: ['cadejo', 'chupacabras', 'sombreron', 'siguanaba'][i % 4] })), { x: R.x, z: R.z + 3, type: 'cadejo_negro' }],
     spawnPoints: mk('.').filter((_, i) => i % 7 === 0).map((p) => ({ x: p.x, z: p.z })),
     altarGlow,
     intro: [
       ['MANDO', 'Bajo la iglesia de San Judas hay un osario del siglo XVII. Todo empezó ahí.'],
       ['MANDO', 'Encuentre los tres fragmentos del sello y devuélvalos al altar. Hay que cerrarlo.'],
-      ['MANDO', 'Aquí abajo la radio falla, sargento. Desde ahora está solo.'],
+      ['MANDO', 'Los campesinos encontraron cabras desangradas con dos agujeros en el cuello. Lo llaman Chupacabras.'],
+      ['MANDO', 'Y algo más grande duerme junto al altar. Aquí abajo la radio falla, sargento. Desde ahora está solo.'],
     ],
     stages: [
       {
@@ -474,7 +528,7 @@ function buildOssuary(ctx) {
       },
       { type: 'collect', item: 'altar', need: 1, text: () => 'Coloca los fragmentos en el altar', onItem(api) { api.altar(); } },
       {
-        type: 'survive', time: 60, spawnEvery: 2.2, maxAlive: 12, types: ['walker', 'crawler', 'runner', 'brute', 'walker'],
+        type: 'survive', time: 60, spawnEvery: 2.2, maxAlive: 12, types: ['chupacabras', 'cadejo', 'llorona', 'cadejo_negro', 'siguanaba', 'sombreron'],
         text: (t) => `Resiste mientras el sello se cierra: ${t}s`,
         onStart(api) { api.radio([['???', 'NO PUEDES CERRAR LO QUE YA ESTÁ ABIERTO.']]); api.scare('specterRush'); },
         onComplete(api) { api.openGate(); },
@@ -487,8 +541,8 @@ function buildOssuary(ctx) {
 }
 
 export const MISSIONS = [
-  { id: 'cementerio', title: 'I · CAMPOSANTO', place: 'Cementerio de San Judas', time: '02:47 — Tormenta', build: buildCemetery },
-  { id: 'hospital', title: 'II · PABELLÓN 13', place: 'Hospital Santa Lucía', time: '03:31 — Sin electricidad', build: buildHospital },
-  { id: 'osario', title: 'III · OSARIO', place: 'Catacumbas bajo la iglesia', time: '04:58 — Bajo tierra', build: buildOssuary },
+  { id: 'cementerio', title: 'I · CAMPOSANTO', place: 'Cementerio de San Judas', time: '02:47 — Tormenta', threats: 'El Cadejo · La Llorona · El Chupacabras · El Sombrerón · La Siguanaba', build: buildCemetery },
+  { id: 'hospital', title: 'II · PABELLÓN 13', place: 'Hospital Santa Lucía', time: '03:31 — Sin electricidad', threats: 'La Llorona · La Siguanaba · El Cadejo · El Chupacabras · El Sombrerón', build: buildHospital },
+  { id: 'osario', title: 'III · OSARIO', place: 'Catacumbas bajo la iglesia', time: '04:58 — Bajo tierra', threats: 'El Chupacabras · El Cadejo · El Sombrerón · La Siguanaba · El Cadejo Negro (gigante)', build: buildOssuary },
 ];
 export const MAPS = { HOSPITAL, OSSUARY };

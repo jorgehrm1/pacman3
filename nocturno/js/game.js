@@ -11,6 +11,8 @@ import { Sound } from './audio.js';
 import { flashTex, dotTex, drawScareFace } from './textures.js';
 import * as M from './models.js';
 import { MISSIONS } from './levels.js';
+import { net } from './net.js';
+import { preloadGLB, makeFromGLB } from './glb.js';
 
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3;
@@ -46,8 +48,10 @@ const HorrorShader = {
       float ca = 0.0012 + fear*0.0035 + damage*0.012;
       vec3 col = vec3(texture2D(tDiffuse, uv + d*ca).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - d*ca).b);
       float l = dot(col, vec3(0.299,0.587,0.114));
-      col = mix(vec3(l), col, 0.72 - fear*0.25);
-      col *= vec3(0.94, 1.0, 1.06);
+      col = mix(vec3(l), col, 1.08 - fear*0.3);
+      // sombras verde-azuladas, luces cálidas (velas, ojos, celular)
+      col *= mix(vec3(0.62, 0.98, 1.12), vec3(1.07, 1.0, 0.9), smoothstep(0.02, 0.45, l));
+      col += vec3(0.0, 0.010, 0.014) * (1.0 - smoothstep(0.0, 0.12, l));
       float v = smoothstep(0.95, 0.25, length(d) * (1.0 + fear*0.5 + damage*0.4));
       col *= mix(0.25, 1.0, v);
       col = mix(col, vec3(0.35,0.0,0.0), damage * (1.0 - v) * 0.9);
@@ -153,11 +157,14 @@ const nav = {
     }
   },
   idx(x, z) { const cx = Math.floor(x - this.minX), cz = Math.floor(z - this.minZ); if (cx < 0 || cz < 0 || cx >= this.w || cz >= this.h) return -1; return cz * this.w + cx; },
-  flow(tx, tz) {
+  flow(pts) { // BFS desde todos los jugadores: cada criatura sigue al más cercano
     const { w, h, blocked, dist, queue } = this; dist.fill(-1);
-    let s = this.idx(tx, tz); if (s < 0) return;
-    if (blocked[s]) { for (const o of [1, -1, w, -w, w + 1, w - 1, -w + 1, -w - 1]) if (s + o >= 0 && !blocked[s + o]) { s = s + o; break; } }
-    let qh = 0, qt = 0; dist[s] = 0; queue[qt++] = s;
+    let qh = 0, qt = 0;
+    for (const [tx, tz] of pts) {
+      let s = this.idx(tx, tz); if (s < 0) continue;
+      if (blocked[s]) { for (const o of [1, -1, w, -w, w + 1, w - 1, -w + 1, -w - 1]) if (s + o >= 0 && !blocked[s + o]) { s = s + o; break; } }
+      if (dist[s] < 0) { dist[s] = 0; queue[qt++] = s; }
+    }
     while (qh < qt) {
       const c = queue[qh++], cx = c % w, cz = (c / w) | 0, d = dist[c] + 1;
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
@@ -191,7 +198,7 @@ const G = {
 const player = {
   pos: new V3(), vel: new V3(), yaw: 0, pitch: 0, health: 100, stamina: 100, sanity: 100, battery: 100,
   flash: true, crouch: 0, vy: 0, onGround: true, view: 'fps', ads: 0, bob: 0, stepAcc: 0, recoil: 0,
-  weapons: { pistol: { mag: 12, size: 12, reserve: 60 }, shotgun: { mag: 6, size: 6, reserve: 18 } }, cur: 'pistol',
+  cur: 'machete', swingT: 0, swingHit: false, swingSide: 1,
   fireCd: 0, reloadT: 0, switchT: 0, holdT: 0, dead: false, deathT: 0, flashFlicker: 0,
 };
 const keys = {}; let mouseDown = false, mouseRight = false, ePressed = false;
@@ -235,166 +242,368 @@ class Particles {
   }
 }
 
-// ------------------------------------------------------------ Enemigos
+// ------------------------------------------------------------ Criaturas de leyenda
+// Cada criatura alterna: ACECHO lento → QUIETUD absoluta → ARRANQUE brusco.
 const ETYPES = {
-  walker: { hp: 100, wander: 0.8, hunt: 2.3, dmg: 14, range: 1.35, sight: 18, r: 0.35 },
-  runner: { hp: 80, wander: 1.0, hunt: 4.4, dmg: 12, range: 1.35, sight: 22, r: 0.35 },
-  crawler: { hp: 60, wander: 0.9, hunt: 3.3, dmg: 10, range: 1.25, sight: 14, r: 0.4 },
-  brute: { hp: 380, wander: 0.7, hunt: 1.9, dmg: 32, range: 1.9, sight: 22, r: 0.55 },
+  llorona: { hp: 150, wander: 0.45, stalk: 0.75, burst: 0, dmg: 18, range: 1.5, sight: 20, r: 0.35, eye: 2.0, stalkDur: [2, 4.5], freezeDur: [0.8, 2.2], burstDur: 0.35, windup: 0.5 },
+  cadejo: { hp: 90, wander: 0.8, stalk: 1.2, burst: 8.5, dmg: 14, range: 1.7, sight: 24, r: 0.45, eye: 1.0, stalkDur: [1.5, 3.5], freezeDur: [0.6, 1.6], burstDur: 0.75, windup: 0.3 },
+  chupacabras: { hp: 70, wander: 0.6, stalk: 1.0, burst: 9.5, dmg: 12, range: 1.4, sight: 16, r: 0.4, eye: 1.0, stalkDur: [1, 2.6], freezeDur: [1, 2.6], burstDur: 0.55, windup: 0.28 },
+  siguanaba: { hp: 170, wander: 0.5, stalk: 0.95, burst: 0, dmg: 20, range: 1.6, sight: 22, r: 0.35, eye: 2.1, stalkDur: [1.6, 3.6], freezeDur: [0.6, 1.8], burstDur: 0.35, windup: 0.42 },
+  sombreron: { hp: 85, wander: 0.7, stalk: 1.1, burst: 9, dmg: 13, range: 1.4, sight: 18, r: 0.4, eye: 1.0, stalkDur: [1, 2.4], freezeDur: [0.8, 2.2], burstDur: 0.5, windup: 0.3 },
+  cadejo_negro: { hp: 420, wander: 0.6, stalk: 1.1, burst: 7, dmg: 30, range: 2.4, sight: 26, r: 0.75, eye: 1.6, stalkDur: [2, 4], freezeDur: [1, 2], burstDur: 0.9, windup: 0.45 },
 };
+const MAKERS = { llorona: () => M.makeLlorona(), cadejo: () => M.makeCadejo(false), chupacabras: () => M.makeChupacabras(), cadejo_negro: () => M.makeCadejo(true), siguanaba: () => M.makeSiguanaba(), sombreron: () => M.makeSombreron() };
+const KIND = { cadejo_negro: 'cadejo', siguanaba: 'llorona', sombreron: 'chupacabras' };
+const SIGUA_LINES = ['«Ven... ven conmigo...»', '«¿Me buscabas?»', '«No voltees...»'];
+const LEGEND_LINES = ['«¡Aaay, mis hijos!»', '«¿Dónde están mis hijos?»', '«¡Aaaay...!»'];
 const hitMeshes = [];
 const tmpV = new V3(), tmpV2 = new V3(), tmpV3 = new V3();
+const damp = (a, b, k, dt) => a + (b - a) * Math.min(1, k * dt);
 
 class Enemy {
+  static nextId = 1;
   constructor(type, x, z, opts = {}) {
-    this.type = type; this.cfg = ETYPES[type];
-    this.m = M.makeGhoul(type === 'runner' ? 'walker' : type);
+    this.type = type; this.cfg = ETYPES[type]; this.nid = opts.nid ?? Enemy.nextId++;
+    this.kind = KIND[type] || type;
+    this.m = makeFromGLB(type) || MAKERS[type]();
     scene.add(this.m.root);
     this.m.hit.forEach((h) => { h.userData.enemy = this; hitMeshes.push(h); });
     this.pos = new V3(x, 0, z); this.yaw = Math.random() * 6; this.hp = this.cfg.hp;
     this.state = opts.rise ? 'rise' : 'idle'; this.alert = !!opts.alert; this.lostT = 0; this.lastSeen = new V3();
-    this.phase = Math.random() * 10; this.attackT = 0; this.atkCd = 0; this.stagger = 0; this.twitchT = rand(0.5, 3); this.twitch = 0;
-    this.groanT = rand(2, 8); this.losT = 0; this.sees = false; this.wanderDir = Math.random() * 6; this.wanderT = 0;
-    this.speedK = rand(0.85, 1.25); this.deadT = 0; this.vel = new V3();
-    if (opts.rise) { this.pos.y = -1.7; this.alert = true; }
+    this.phase = Math.random() * 10; this.walkPh = 0; this.attackT = 0; this.atkCd = 0; this.stagger = 0;
+    this.voiceT = rand(2, 7); this.losT = 0; this.sees = false; this.wanderDir = Math.random() * 6; this.wanderT = 0;
+    this.speedK = rand(0.9, 1.15); this.deadT = 0; this.vel = new V3(); this.opacity = 1; this.flick = 0;
+    this.mode = 'stalk'; this.modeT = rand(1, 3); this.burstT = 0;
+    this.snapT = 0; this.hx = 0; this.hz = 0; this.thx = 0; this.thz = 0; // ángulos de cabeza (con giros bruscos)
+    if (opts.rise) { this.riseT = 0; if (this.kind !== 'llorona') this.pos.y = -1.6; this.alert = true; }
     this.m.root.position.copy(this.pos);
   }
-  get eye() { return tmpV3.set(this.pos.x, this.pos.y + (this.type === 'crawler' ? 0.5 : this.type === 'brute' ? 2.3 : 1.7), this.pos.z); }
+  get eye() { return tmpV3.set(this.pos.x, this.pos.y + this.cfg.eye, this.pos.z); }
+  setOpacity(o) { if (this.m.mats && Math.abs(o - this.opacity) > 0.005) { this.opacity = o; this.m.mats.forEach((m) => { m.opacity = o * (m.userData.base ?? 1); m.depthWrite = !m.userData.noDepth && o > 0.95; }); } }
+  voice(kind) {
+    const p = this.eye.clone(), d = this.pos.distanceTo(player.pos);
+    if (d > 45) return;
+    if (this.type === 'siguanaba') {
+      if (kind === 'attack' || kind === 'alert') audio.scream(p, 1);
+      else if (kind === 'burst') audio.whoosh(p);
+      else if (kind === 'die') audio.screech(p, 1);
+      else { audio.whisper(p, 1); if (d < 22) legend(pick(SIGUA_LINES)); }
+    } else if (this.type === 'sombreron') {
+      if (kind === 'idle' || kind === 'alert') { audio.guitar(p, kind === 'alert' ? 1.3 : 0.8); if (kind === 'alert' && d < 20) legend('«¿Bailamos, mi reina?»'); }
+      else if (kind === 'die') audio.die(p);
+      else audio.laugh(p);
+    } else if (this.kind === 'llorona') {
+      if (kind === 'attack') audio.scream(p, 1);
+      else if (kind === 'burst') { audio.whoosh(p); if (Math.random() < 0.5) audio.whisper(p, 1); }
+      else if (kind === 'die') audio.wail(p, 1);
+      else { audio.wail(p, kind === 'alert' ? 1 : 0.55); if (d < 26) legend(pick(LEGEND_LINES)); }
+    } else if (this.kind === 'cadejo') {
+      if (kind === 'alert') audio.howl(p);
+      else if (kind === 'burst' || kind === 'attack') audio.bark(p);
+      else if (kind === 'die') audio.die(p);
+      else audio.growl(p, this.type === 'cadejo_negro' ? 1.4 : 1);
+    } else {
+      if (kind === 'idle') audio.clicks(p);
+      else if (kind === 'die') audio.die(p);
+      else audio.screech(p, kind === 'attack' ? 0.7 : 1);
+    }
+  }
   damage(n, part, dir) {
     if (this.state === 'dead') return false;
-    this.hp -= n; this.stagger = 0.25; this.alert = true; this.lastSeen.copy(player.pos);
-    this.pos.addScaledVector(dir, this.type === 'brute' ? 0.05 : 0.18);
+    this.hp -= n; this.alert = true; this.lastSeen.copy(player.pos);
+    if (this.mode !== 'burst') this.stagger = this.type === 'cadejo_negro' ? 0.08 : 0.2;
+    this.pos.addScaledVector(dir, this.type === 'cadejo_negro' ? 0.04 : 0.15);
     if (this.hp <= 0) { this.die(); return true; }
-    if (Math.random() < 0.3) audio.groan(this.eye, this.type === 'brute' ? 0.6 : 1.3, 0.6);
+    if (Math.random() < 0.35) this.voice('hurt');
+    // al recibir daño a menudo reacciona con un arranque inmediato
+    if (Math.random() < 0.4 && this.mode !== 'burst') { this.mode = 'freeze'; this.modeT = 0; }
     return false;
   }
+  target() {
+    if (!net.on) return player;
+    let best = player.dead || player.away ? null : player, bd = best ? this.pos.distanceTo(player.pos) : 1e9;
+    for (const p of net.peers.values()) if (p.pos && !p.dead && p.mis === G.missionIdx) { const d = this.pos.distanceTo(p.pos); if (d < bd) { bd = d; best = p; } }
+    return best || player;
+  }
+  hurt(T, dmg) { if (T === player) hurtPlayer(dmg, this.pos); else net.send({ t: 'hurt', to: T.id, dmg, x: this.pos.x, z: this.pos.z }); }
+  puppet(dt) { // en los clientes la criatura solo imita lo que simula el anfitrión
+    const n = this.net;
+    if (!n) { this.m.root.position.copy(this.pos); this.animate(dt, 0); return; }
+    const px = this.pos.x, pz = this.pos.z, k = Math.min(1, dt * 12);
+    if (Math.hypot(n.x - px, n.z - pz) > 2.5) { this.pos.set(n.x, n.y, n.z); if (this.kind === 'llorona') this.flick = 0.45; }
+    else { this.pos.x += (n.x - px) * k; this.pos.z += (n.z - pz) * k; this.pos.y += (n.y - this.pos.y) * k; }
+    let dy = n.yaw - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); this.yaw += dy * Math.min(1, dt * 15);
+    if (n.mode !== this.mode && n.mode === 'burst') { this.voice('burst'); this.burstT = 0; this.snapT = 0; }
+    if (n.atk > 0 && !(this.attackT > 0)) this.voice('attack');
+    if (!this.alert && n.alert) this.voice('alert');
+    this.mode = n.mode; this.alert = n.alert; this.attackT = n.atk; this.stagger = n.stg; this.burstT = (this.burstT || 0) + dt;
+    const sp = Math.hypot(this.pos.x - px, this.pos.z - pz) / Math.max(dt, 1e-4);
+    this.vel.set((this.pos.x - px) / Math.max(dt, 1e-4), 0, (this.pos.z - pz) / Math.max(dt, 1e-4));
+    this.m.root.position.copy(this.pos); this.m.root.rotation.y = this.yaw;
+    if (this.kind === 'llorona') { this.flick = Math.max(0, (this.flick || 0) - dt); this.setOpacity(this.flick > 0 ? (Math.random() < 0.5 ? 0.08 : 0.6) : 1); }
+    this.animate(dt, sp);
+    this.voiceT -= dt;
+    if (this.voiceT <= 0) { this.voiceT = this.alert ? rand(3, 7) : rand(6, 14); this.voice('idle'); }
+    if (this.kind === 'cadejo' && sp > 0.5 && Math.random() < dt * 0.8) audio.chain(this.pos.clone().setY(0.3));
+  }
   die() {
-    this.state = 'dead'; this.deadT = 0; audio.die(this.eye); G.stats.kills++;
+    this.state = 'dead'; this.deadT = 0; this.voice('die'); G.stats.kills++;
     this.m.hit.forEach((h) => { const i = hitMeshes.indexOf(h); if (i >= 0) hitMeshes.splice(i, 1); });
   }
   remove() { scene.remove(this.m.root); this.removed = true; }
+  nextMode(dist) {
+    const c = this.cfg;
+    const canBurst = dist > c.range + 1 && dist < 32;
+    if (this.mode === 'burst') { this.mode = Math.random() < 0.45 ? 'freeze' : 'stalk'; }
+    else if (this.mode === 'freeze') this.mode = canBurst ? 'burst' : 'stalk';
+    else this.mode = canBurst && Math.random() < 0.6 ? 'burst' : 'freeze';
+    if (this.mode === 'burst') {
+      this.modeT = c.burstDur; this.burstT = 0; this.voice('burst');
+      this.snapT = 0; // la cabeza se clava en el jugador
+      if (this.kind === 'llorona') this.teleport(dist);
+      if (this.kind === 'chupacabras') G.shake = Math.max(G.shake, dist < 10 ? 0.2 : 0);
+    } else this.modeT = rand(...(this.mode === 'stalk' ? c.stalkDur : c.freezeDur));
+  }
+  // La Llorona no corre: se desvanece y reaparece varios metros más cerca
+  teleport(dist) {
+    const steps = Math.min(Math.floor((dist - 2.2) / 0.5), 12);
+    const d = new V3();
+    for (let i = 0; i < steps; i++) {
+      if (!nav.dir(this.pos.x, this.pos.z, d)) d.subVectors(player.pos, this.pos).setY(0).normalize();
+      this.pos.addScaledVector(d, 0.5); world.resolve(this.pos, this.cfg.r, 0, 1.8);
+    }
+    this.flick = 0.45;
+    this.yaw = Math.atan2(player.pos.x - this.pos.x, player.pos.z - this.pos.z);
+  }
   update(dt) {
-    const P = this.m.P, cfg = this.cfg;
+    const cfg = this.cfg;
     this.phase += dt;
-    if (this.state === 'dead') {
-      this.deadT += dt;
-      const k = Math.min(1, this.deadT / 0.6);
-      if (this.type === 'crawler') P.hips.position.y = lerp(0.32, 0.12, k);
-      else { P.body.rotation.x = -k * k * Math.PI / 2; P.body.position.y = k * 0.05; }
-      if (this.deadT > 10) this.m.root.position.y -= dt * 0.2;
-      if (this.deadT > 15) this.remove();
-      return;
-    }
+    if (this.state === 'dead') return this.deathAnim(dt);
     if (this.state === 'rise') {
-      this.pos.y = Math.min(0, this.pos.y + dt * 0.9);
-      P.lSh.rotation.x = -2.8 + Math.sin(this.phase * 3) * 0.3; P.rSh.rotation.x = -2.6 + Math.cos(this.phase * 3) * 0.3;
-      if (Math.random() < dt * 8) dust.emit(tmpV.set(this.pos.x, 0.05, this.pos.z), tmpV2.set(0, 1.2, 0), 0.8, 0x3a2a1c, 1.0, 1);
-      this.m.root.position.copy(this.pos);
-      if (this.pos.y >= 0) this.state = 'hunt';
+      this.riseT += dt;
+      if (this.kind === 'llorona') { this.setOpacity(Math.min(1, this.riseT / 1.6) * (Math.random() < 0.15 ? 0.3 : 1)); if (this.riseT > 1.6) { this.state = 'hunt'; this.setOpacity(1); } }
+      else {
+        this.pos.y = Math.min(0, this.pos.y + dt * 0.8);
+        if (Math.random() < dt * 8) dust.emit(tmpV.set(this.pos.x, 0.05, this.pos.z), tmpV2.set(0, 1.2, 0), 0.8, 0x3a2a1c, 1.0, 1);
+        if (this.pos.y >= 0) this.state = 'hunt';
+      }
+      this.m.root.position.copy(this.pos); this.animate(dt, 0);
       return;
     }
-    const toP = tmpV.subVectors(player.pos, this.pos); toP.y = 0;
+    if (net.client) return this.puppet(dt);
+    const T = this.target();
+    const toP = tmpV.subVectors(T.pos, this.pos); toP.y = 0;
     const dist = toP.length();
     // percepción
     this.losT -= dt;
     if (this.losT <= 0) {
       this.losT = 0.2 + Math.random() * 0.1;
-      const sight = cfg.sight * (player.flash && player.battery > 0 ? 1.4 : 1) * (player.crouch > 0.5 ? 0.6 : 1);
+      const sight = cfg.sight * (T.flash && T.battery > 0 ? 1.4 : 1) * (T.crouch > 0.5 ? 0.6 : 1);
       this.sees = false;
-      if (dist < sight && !player.dead) {
-        const e = this.eye.clone(); const pe = tmpV2.set(player.pos.x, player.pos.y + 1.4, player.pos.z);
-        const d = pe.sub(e); const len = d.length(); d.divideScalar(len);
+      if (dist < sight && !T.dead) {
+        const e = this.eye.clone(); const d = tmpV2.set(T.pos.x, T.pos.y + 1.4, T.pos.z).sub(e);
+        const len = d.length(); d.divideScalar(len);
         const fwd = Math.sin(this.yaw) * d.x + Math.cos(this.yaw) * d.z;
         if ((fwd > -0.2 || dist < 4 || this.alert) && world.raycast(e, d, len) >= len - 0.3) this.sees = true;
       }
     }
+    if (this.sees && sanctAt(T.pos.x, T.pos.z) && dist > 3) this.sees = false; // dentro de la iglesia te pierden
     if (this.sees) {
-      if (!this.alert) { this.alert = true; if (Math.random() < 0.6) audio.scream(this.eye, 0.7); }
-      this.lostT = 0; this.lastSeen.copy(player.pos);
-    } else if (this.alert) { this.lostT += dt; if (this.lostT > 14) this.alert = false; }
-    if (player.dead) this.alert = false;
+      if (!this.alert) { this.alert = true; this.voice('alert'); this.mode = 'freeze'; this.modeT = rand(0.6, 1.4); }
+      this.lostT = 0; this.lastSeen.copy(T.pos);
+    } else if (this.alert) { this.lostT += dt; if (this.lostT > 15) this.alert = false; }
+    if (T.dead) this.alert = false;
 
-    // movimiento
-    let speed = 0; const mv = tmpV2.set(0, 0, 0);
+    let speed = 0, turn = 3;
+    const mv = tmpV2.set(0, 0, 0);
     this.atkCd -= dt;
     if (this.stagger > 0) this.stagger -= dt;
     else if (this.attackT > 0) {
-      this.attackT += dt;
-      if (this.attackT > 0.45 && !this.struck) {
+      this.attackT += dt; turn = 12;
+      if (this.attackT > cfg.windup && !this.struck) {
         this.struck = true;
-        if (dist < cfg.range + 0.4 && !player.dead) hurtPlayer(cfg.dmg, this.pos);
+        if (dist < cfg.range + 0.5 && !T.dead && !sanctAt(T.pos.x, T.pos.z)) this.hurt(T, cfg.dmg);
       }
-      if (this.attackT > 0.9) { this.attackT = 0; this.atkCd = 0.6; }
+      if (this.attackT > cfg.windup + 0.5) { this.attackT = 0; this.atkCd = 0.5; this.mode = 'freeze'; this.modeT = rand(0.3, 0.9); }
     } else if (this.alert) {
-      if (dist < cfg.range && this.atkCd <= 0 && !player.dead) { this.attackT = 0.001; this.struck = false; audio.swipe(this.eye); }
+      if (dist < cfg.range && this.atkCd <= 0 && !T.dead && !sanctAt(T.pos.x, T.pos.z)) { this.attackT = 0.001; this.struck = false; this.voice('attack'); }
       else {
-        speed = cfg.hunt * this.speedK;
+        this.modeT -= dt;
+        if (this.modeT <= 0) this.nextMode(dist);
         if (this.sees && dist < 7) mv.copy(toP).normalize();
         else if (!nav.dir(this.pos.x, this.pos.z, mv)) mv.copy(toP).normalize();
+        if (this.mode === 'stalk') { speed = cfg.stalk * this.speedK; turn = 2.2; }
+        else if (this.mode === 'freeze') { speed = 0; turn = 0.6; }
+        else { this.burstT += dt; speed = cfg.burst * this.speedK; turn = 25; }
       }
     } else {
       this.wanderT -= dt;
-      if (this.wanderT <= 0) { this.wanderT = rand(2, 6); this.wanderDir = Math.random() * Math.PI * 2; this.idle = Math.random() < 0.4; }
+      if (this.wanderT <= 0) { this.wanderT = rand(2, 6); this.wanderDir = Math.random() * Math.PI * 2; this.idle = Math.random() < 0.45; }
       if (!this.idle) { speed = cfg.wander; mv.set(Math.sin(this.wanderDir), 0, Math.cos(this.wanderDir)); }
+      turn = 1.5;
     }
-    // separación entre criaturas
     for (const o of G.enemies) {
       if (o === this || o.state === 'dead') continue;
       const dx = this.pos.x - o.pos.x, dz = this.pos.z - o.pos.z, d2 = dx * dx + dz * dz;
-      if (d2 < 0.8 && d2 > 1e-6) { const d = Math.sqrt(d2); mv.x += (dx / d) * 0.8; mv.z += (dz / d) * 0.8; }
+      if (d2 < 1 && d2 > 1e-6) { const d = Math.sqrt(d2); mv.x += (dx / d) * 0.8; mv.z += (dz / d) * 0.8; }
     }
-    this.vel.lerp(mv.multiplyScalar(speed), Math.min(1, dt * 6));
+    const bursting = this.mode === 'burst' && this.alert && this.attackT <= 0;
+    this.vel.lerp(mv.multiplyScalar(speed), Math.min(1, dt * (bursting ? 16 : speed === 0 ? 10 : 3)));
     this.pos.addScaledVector(this.vel, dt);
+    // salto del chupacabras
+    this.pos.y = bursting && this.kind === 'chupacabras' ? Math.sin(Math.min(1, this.burstT / cfg.burstDur) * Math.PI) * 1.2 : 0;
     if (world.resolve(this.pos, cfg.r, 0, 1.8) && !this.alert) this.wanderT = 0;
-    // giro
+    const sc = sanctAt(this.pos.x, this.pos.z, cfg.r + 0.4);
+    if (sc) { // tierra santa: los repele al borde
+      const dx = this.pos.x - sc.x, dz = this.pos.z - sc.z, d = Math.hypot(dx, dz) || 1, R = sc.r + cfg.r + 0.4;
+      this.pos.x = sc.x + dx / d * R; this.pos.z = sc.z + dz / d * R;
+      if (this.mode === 'burst') { this.mode = 'freeze'; this.modeT = rand(0.8, 1.6); }
+      if (Math.random() < dt * 0.4) this.voice('hurt');
+    }
     let targetYaw = this.yaw;
-    if (this.attackT > 0 || (this.alert && dist < 3)) targetYaw = Math.atan2(toP.x, toP.z);
+    if (this.attackT > 0 || (this.alert && (dist < 4 || this.mode !== 'stalk'))) targetYaw = Math.atan2(toP.x, toP.z);
     else if (this.vel.lengthSq() > 0.05) targetYaw = Math.atan2(this.vel.x, this.vel.z);
     let dy = targetYaw - this.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
-    this.yaw += dy * Math.min(1, dt * 6);
+    this.yaw += dy * Math.min(1, dt * turn);
     this.m.root.position.copy(this.pos); this.m.root.rotation.y = this.yaw;
+    // parpadeo espectral de la Llorona
+    if (this.kind === 'llorona') { this.flick = Math.max(0, this.flick - dt); this.setOpacity(this.flick > 0 ? (Math.random() < 0.5 ? 0.08 : 0.6) : 1); }
     this.animate(dt, this.vel.length());
-    // voz
-    this.groanT -= dt;
-    if (this.groanT <= 0) {
-      this.groanT = this.alert ? rand(2, 5) : rand(5, 12);
-      if (dist < 40) audio.groan(this.eye, this.type === 'brute' ? 0.55 : this.type === 'crawler' ? 1.4 : 1, this.type === 'brute' ? 2.2 : 1.6);
+    this.voiceT -= dt;
+    if (this.voiceT <= 0) {
+      this.voiceT = this.alert ? rand(3, 7) : rand(6, 14);
+      this.voice('idle');
+    }
+    if (this.kind === 'cadejo' && this.vel.length() > 0.5 && Math.random() < dt * 0.8) audio.chain(this.pos.clone().setY(0.3));
+  }
+  deathAnim(dt) {
+    const P = this.m.P;
+    this.deadT += dt;
+    if (this.m.glb) {
+      this.animGLB(dt, 0);
+      if (!this.m.glb.clips.death) P.body.rotation.z = Math.min(1, this.deadT / 0.6) * Math.PI / 2 * (this.kind === 'llorona' ? 0 : 1);
+      if (this.kind === 'llorona') this.setOpacity(Math.max(0, 1 - this.deadT / 1.8));
+      if (this.deadT > (this.kind === 'llorona' ? 1.9 : 12)) this.remove();
+      return;
+    }
+    const k = Math.min(1, this.deadT / 0.7), e = k * k;
+    if (this.kind === 'llorona') { // se disuelve en el aire
+      this.setOpacity(Math.max(0, 1 - this.deadT / 1.8));
+      P.body.position.y += dt * 0.5; P.neck.rotation.x = -0.8 * k;
+      if (this.deadT > 1.9) this.remove();
+      return;
+    }
+    if (this.kind === 'cadejo') { P.body.rotation.z = e * Math.PI / 2; P.body.position.y = -0.55 * e * (this.type === 'cadejo_negro' ? 1 : 0.9); P.jaw.rotation.x = 0.5; }
+    else { P.body.rotation.x = e * Math.PI / 2 * 0.95; }
+    if (this.deadT > 10) this.m.root.position.y -= dt * 0.2;
+    if (this.deadT > 15) this.remove();
+  }
+  animGLB(dt, sp) { // modelo .glb: usa sus animaciones si las trae
+    const g = this.m.glb, P = this.m.P;
+    const want = this.state === 'dead' ? 'death' : this.attackT > 0 ? 'attack' : sp > 3 ? 'run' : sp > 0.25 ? 'walk' : 'idle';
+    if (g.cur !== want) {
+      g.cur = want;
+      const c = g.clips[want] || (want === 'run' && g.clips.walk) || (want !== 'death' && g.clips.idle);
+      if (c && (!g.action || g.action.getClip() !== c)) {
+        const a = g.mixer.clipAction(c); a.reset();
+        if (want === 'death' || want === 'attack') { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
+        a.fadeIn(0.15).play(); if (g.action) g.action.fadeOut(0.15); g.action = a;
+      }
+    }
+    if (g.action) g.action.timeScale = want === 'walk' ? clamp(sp / 1.2, 0.5, 2) : want === 'run' ? clamp(sp / 7, 0.8, 1.6) : 1;
+    g.mixer.update(dt);
+    if (!g.clips.walk) { // sin animaciones: balanceo, inclinación y chasquidos de cabeza en el cuerpo entero
+      P.body.position.y = Math.abs(Math.sin(this.phase * (2 + sp * 1.5))) * 0.05 * Math.min(1, sp) + (this.kind === 'llorona' ? 0.1 + Math.sin(this.phase * 1.3) * 0.05 : 0);
+      P.body.rotation.x = Math.min(0.3, sp * 0.035) + (this.attackT > 0 ? 0.35 : 0) - (this.stagger > 0 ? this.stagger : 0);
+      P.body.rotation.y = this.hz * 0.35; P.body.rotation.z = Math.sin(this.phase * 3) * 0.03 * Math.min(1, sp);
     }
   }
   animate(dt, sp) {
-    const P = this.m.P, t = this.phase;
-    const ph = (this.walkPh = (this.walkPh || 0) + dt * (1.5 + sp * 2.4));
-    const s = Math.sin(ph), c = Math.cos(ph);
-    this.twitchT -= dt;
-    if (this.twitchT <= 0) { this.twitchT = rand(0.3, 2.5); this.twitch = (Math.random() - 0.5) * 1.4; }
-    this.twitch *= 1 - Math.min(1, dt * 5);
-    P.jaw.rotation.x = (this.alert ? 0.6 : 0.3) + Math.sin(t * 9) * 0.25;
-    if (this.type === 'crawler') {
-      P.hips.position.y = 0.32; P.hips.rotation.x = 1.45;
-      P.neck.rotation.x = -1.3; P.neck.rotation.z = this.twitch;
-      P.lSh.rotation.x = -2.25 + s * 0.6; P.rSh.rotation.x = -2.25 - s * 0.6;
-      P.lEl.rotation.x = -0.4 - Math.max(0, c) * 0.5; P.rEl.rotation.x = -0.4 - Math.max(0, -c) * 0.5;
-      P.lHip.rotation.x = -0.2 + c * 0.25; P.rHip.rotation.x = -0.2 - c * 0.25;
-      P.lKn.rotation.x = 0.4; P.rKn.rotation.x = 0.5;
-    } else {
-      const amp = Math.min(1, sp / 2) * 0.7 + 0.08;
-      P.spine.rotation.x = (this.alert ? 0.3 : 0.15) + Math.sin(t * 1.3) * 0.04;
-      P.spine.rotation.z = Math.sin(ph) * 0.08;
-      P.neck.rotation.x = -0.25 + Math.sin(t * 0.7) * 0.1; P.neck.rotation.z = this.twitch;
-      P.lHip.rotation.x = s * amp; P.rHip.rotation.x = -s * amp;
-      P.lKn.rotation.x = Math.max(0, -s) * amp * 1.3 + 0.1; P.rKn.rotation.x = Math.max(0, s) * amp * 1.3 + 0.1;
-      if (this.attackT > 0) {
-        const k = this.attackT / 0.9, a = k < 0.5 ? lerp(-1.4, -2.9, k * 2) : lerp(-2.9, -0.5, (k - 0.5) * 2);
-        P.lSh.rotation.x = a; P.rSh.rotation.x = a + 0.2; P.lEl.rotation.x = -0.3; P.rEl.rotation.x = -0.3;
-      } else if (this.alert) {
-        P.lSh.rotation.x = -1.35 + s * 0.15; P.rSh.rotation.x = -1.25 - s * 0.15;
-        P.lSh.rotation.z = -0.15; P.rSh.rotation.z = 0.15; P.lEl.rotation.x = -0.2; P.rEl.rotation.x = -0.35;
-      } else {
-        P.lSh.rotation.x = -s * amp * 0.5; P.rSh.rotation.x = s * amp * 0.5; P.lSh.rotation.z = -0.05; P.rSh.rotation.z = 0.05;
-        P.lEl.rotation.x = -0.3; P.rEl.rotation.x = -0.25;
-      }
-      P.body.rotation.x = this.stagger > 0 ? -this.stagger : 0;
+    if (this.m.glb) {
+      this.snapT -= dt;
+      if (this.snapT <= 0) { this.snapT = rand(0.4, 2.2); this.thz = rand(-0.5, 0.5); }
+      this.hz = damp(this.hz || 0, this.thz || 0, 18, dt);
+      return this.animGLB(dt, sp);
     }
+    const P = this.m.P, t = this.phase;
+    const bursting = this.mode === 'burst' && this.alert;
+    const freeze = this.mode === 'freeze' && this.alert && this.attackT <= 0;
+    // giros de cabeza: deriva lenta y, de pronto, un chasquido seco
+    this.snapT -= dt;
+    if (this.snapT <= 0) {
+      const ch = this.kind === 'chupacabras';
+      this.snapT = ch ? rand(0.08, 0.5) : freeze ? rand(0.9, 2.2) : rand(0.6, 2.8);
+      this.thx = rand(-0.25, 0.25); this.thz = (freeze ? rand(-0.9, 0.9) : rand(-0.45, 0.45)) * (this.kind === 'cadejo' ? 0.5 : 1);
+      if (bursting) { this.thx = 0; this.thz = 0; }
+    }
+    const snapK = this.kind === 'chupacabras' ? 40 : 18;
+    this.hx = damp(this.hx, this.thx, snapK, dt); this.hz = damp(this.hz, this.thz, snapK, dt);
+    if (this.kind === 'llorona') this.animLlorona(P, dt, t, sp, freeze, bursting);
+    else if (this.kind === 'cadejo') this.animCadejo(P, dt, t, sp, freeze, bursting);
+    else this.animChupa(P, dt, t, sp, freeze, bursting);
+  }
+  animLlorona(P, dt, t, sp, freeze, bursting) {
+    P.body.position.y = 0.1 + Math.sin(t * 1.3) * 0.05; // flota
+    P.skirt.rotation.z = Math.sin(t * 0.9) * 0.04; P.skirt.rotation.x = -Math.min(0.25, sp * 0.15);
+    const sob = this.alert ? 0 : Math.sin(t * 11) * 0.025;
+    P.spine.rotation.x = (this.alert ? 0.05 : 0.14) + sob;
+    P.neck.rotation.x = (this.alert ? -0.05 : 0.55) + this.hx;
+    P.neck.rotation.z = this.hz + (freeze ? Math.sin(t * 0.4) * 0.3 : 0);
+    P.mouth.scale.y = this.alert ? 2.2 + Math.sin(t * 6) * 0.4 : 1.2;
+    if (this.attackT > 0) {
+      const k = Math.min(1, this.attackT / this.cfg.windup);
+      P.lSh.rotation.x = P.rSh.rotation.x = lerp(-1.4, -2.0, k) + (k >= 1 ? 1.2 : 0); P.lEl.rotation.x = P.rEl.rotation.x = -0.1;
+    } else if (this.alert) { // brazos extendidos hacia ti
+      P.lSh.rotation.x = -1.45 + Math.sin(t * 0.8) * 0.06; P.rSh.rotation.x = -1.35 + Math.cos(t * 0.7) * 0.06;
+      P.lSh.rotation.z = -0.12; P.rSh.rotation.z = 0.12; P.lEl.rotation.x = -0.15; P.rEl.rotation.x = -0.25;
+    } else { // se cubre el rostro llorando
+      P.lSh.rotation.x = P.rSh.rotation.x = -0.55 + sob; P.lSh.rotation.z = 0.45; P.rSh.rotation.z = -0.45;
+      P.lEl.rotation.x = P.rEl.rotation.x = -2.0;
+    }
+  }
+  animCadejo(P, dt, t, sp, freeze, bursting) {
+    this.walkPh += dt * (bursting ? 14 : 1.2 + sp * 2.2);
+    const amp = bursting ? 0.85 : Math.min(1, sp / 1.5) * 0.45;
+    P.legs.forEach((L) => {
+      const s = Math.sin(this.walkPh + L.off);
+      L.hip.rotation.x = s * amp + (freeze ? (L.front ? -0.3 : 0.5) : 0);
+      L.knee.rotation.x = (L.front ? -1 : 1) * (Math.max(0, Math.sin(this.walkPh + L.off + 0.6)) * amp * 1.3 + (freeze ? 0.7 : 0.15));
+    });
+    const crouch = freeze ? -0.2 : this.alert ? -0.08 : 0;
+    P.torso.position.y = damp(P.torso.position.y, 0.8 + crouch + (bursting ? Math.abs(Math.sin(this.walkPh)) * 0.08 : 0), 10, dt);
+    P.torso.rotation.x = freeze ? 0.12 : bursting ? Math.sin(this.walkPh) * 0.08 : 0;
+    P.neck.rotation.x = (freeze ? 0.55 : this.alert ? 0.25 : 0.45) + this.hx + (freeze ? Math.sin(t * 25) * 0.01 : 0);
+    P.neck.rotation.z = this.hz;
+    P.tail.rotation.x = 0.5 + (freeze ? 0.4 : 0) + Math.sin(t * 2) * 0.05;
+    let jaw = this.alert ? 0.2 + Math.max(0, Math.sin(t * 3)) * 0.15 : 0.05;
+    if (freeze) jaw = 0.35 + Math.sin(t * 30) * 0.03; // gruñido mostrando dientes
+    if (this.attackT > 0) { const k = this.attackT / (this.cfg.windup + 0.5); jaw = k < 0.5 ? 0.8 : 0.05; P.neck.rotation.x = k < 0.5 ? -0.2 : 0.4; }
+    P.jaw.rotation.x = jaw;
+    P.body.rotation.x = this.stagger > 0 ? -this.stagger * 0.8 : 0;
+  }
+  animChupa(P, dt, t, sp, freeze, bursting) {
+    this.walkPh += dt * (1.5 + sp * 2.6);
+    const s = Math.sin(this.walkPh), amp = Math.min(1, sp / 1.5) * 0.4;
+    const leap = bursting ? Math.sin(Math.min(1, this.burstT / this.cfg.burstDur) * Math.PI) : 0;
+    const crouch = freeze ? 1 : 0.6;
+    P.hips.position.y = damp(P.hips.position.y, 0.72 - crouch * 0.18 + Math.sin(t * 3) * 0.015, 12, dt);
+    P.spine.rotation.x = 0.75 + crouch * 0.15 - leap * 0.4 + Math.sin(t * 3) * 0.02;
+    for (const [L, k] of [['l', 1], ['r', -1]]) {
+      P[L + 'Hip'].rotation.x = -0.75 - crouch * 0.3 + s * amp * k + leap * 0.6;
+      P[L + 'Kn'].rotation.x = 1.5 + crouch * 0.3 - leap * 0.9 + Math.max(0, -s * k) * amp;
+      P[L + 'An'].rotation.x = -0.9 - crouch * 0.1 + leap * 0.4;
+      if (this.attackT > 0) { const a = this.attackT / (this.cfg.windup + 0.5); P[L + 'Sh'].rotation.x = a < 0.5 ? -2.6 : -0.6; P[L + 'El'].rotation.x = -0.3; }
+      else if (bursting) { P[L + 'Sh'].rotation.x = -2.2; P[L + 'El'].rotation.x = -0.2; }
+      else { P[L + 'Sh'].rotation.x = -0.9 + Math.sin(t * 1.5 + k) * 0.08 - s * amp * k * 0.5; P[L + 'El'].rotation.x = -0.9; }
+      P[L + 'Sh'].rotation.z = k * -0.25;
+    }
+    P.neck.rotation.x = -0.85 - P.spine.rotation.x + 0.75 + this.hx;
+    P.neck.rotation.z = this.hz;
+    P.neck.rotation.y = this.hz * 0.6;
+    P.mouth.scale.y = this.alert ? 0.9 + Math.sin(t * 9) * 0.3 : 0.5;
+    const flare = this.alert ? (bursting || freeze ? 1.35 : 1.1) : 1; // las púas se erizan
+    P.quills.forEach((q, i) => { q.rotation.x = damp(q.rotation.x, i < 10 ? -0.9 + (flare - 1) * 1.6 : q.rotation.x, 8, dt); });
+    P.body.rotation.x = this.stagger > 0 ? -this.stagger : 0;
   }
 }
 
@@ -405,7 +614,7 @@ class Specter {
     this.active = true; this.mode = mode; this.t = 0; this.dur = dur; this.lit = 0;
     this.root.position.set(x, 0, z); this.root.visible = true; this.setOpacity(0);
   }
-  setOpacity(o) { this.mats.forEach((m) => { m.opacity = o; m.depthWrite = o > 0.9; }); }
+  setOpacity(o) { this.mats.forEach((m) => { m.opacity = o * (m.userData.base ?? 1); m.depthWrite = !m.userData.noDepth && o > 0.9; }); }
   hide() { this.active = false; this.root.visible = false; }
   update(dt) {
     if (!this.active) return;
@@ -435,9 +644,9 @@ class Specter {
 // ------------------------------------------------------------ Carga de misión
 function setupPersistent() {
   camera.clear();
-  hemi = new THREE.HemisphereLight(0x8090b0, 0x202018, 0.05); scene.add(hemi);
-  moon = new THREE.DirectionalLight(0x8aa0d0, 0); moon.position.set(-30, 60, 20); scene.add(moon);
-  flashlight = new THREE.SpotLight(0xfff1dc, 0, 38, 0.48, 0.6, 1.5);
+  hemi = new THREE.HemisphereLight(0x5f9aa8, 0x14201a, 0.05); scene.add(hemi);
+  moon = new THREE.DirectionalLight(0x78b4c4, 0); moon.position.set(-30, 60, 20); scene.add(moon);
+  flashlight = new THREE.SpotLight(0xe4f0ff, 0, 26, 0.78, 0.9, 1.6); // flash LED del celular: abierto y frío
   flashlight.castShadow = settings.quality === 'high';
   flashlight.shadow.mapSize.set(1024, 1024); flashlight.shadow.camera.near = 0.3; flashlight.shadow.camera.far = 38;
   flashlight.shadow.bias = -0.0004; flashlight.shadow.normalBias = 0.03;
@@ -452,14 +661,17 @@ function setupPersistent() {
   scene.add(blood.points, sparks.points, dust.points);
   // modelo en primera persona
   vm.root = new THREE.Group(); camera.add(vm.root);
-  vm.pistol = M.makePistol(); vm.shotgun = M.makeShotgun();
-  vm.hands = M.makeHands();
-  vm.root.add(vm.pistol, vm.shotgun, vm.hands);
+  vm.machete = M.makeMachete(); vm.phone = M.makePhone(); vm.hands = M.makeHands();
+  vm.mGrip = new THREE.Group(); vm.mGrip.add(vm.machete, M.makeFist()); vm.machete.position.set(0, 0.01, -0.02); vm.machete.rotation.x = 0.25;
+  vm.pGrip = new THREE.Group(); vm.pGrip.add(vm.phone); const lf = M.makeFist(); lf.position.set(0.02, -0.05, 0.01); vm.pGrip.add(lf);
+  vm.phone.rotation.set(0.15, 0.25, 0); vm.phone.scale.setScalar(0.8);
+  vm.root.add(vm.mGrip, vm.pGrip, vm.hands);
   vm.flash = new THREE.Sprite(new THREE.SpriteMaterial({ map: flashTex(), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, color: 0xffd9a0 }));
   vm.flash.scale.set(0.25, 0.25, 1); vm.flash.visible = false; scene.add(vm.flash);
   soldier = M.makeSoldier(); scene.add(soldier.root);
-  tpsGuns = { pistol: M.makePistol(), shotgun: M.makeShotgun() };
-  for (const k in tpsGuns) { tpsGuns[k].rotation.y = Math.PI; soldier.P.gunMount.add(tpsGuns[k]); }
+  tpsGuns = { machete: M.makeMachete(), phone: M.makePhone() };
+  tpsGuns.machete.rotation.x = -0.9; soldier.P.gunMount.add(tpsGuns.machete);
+  tpsGuns.phone.rotation.set(-0.3, Math.PI, 0); soldier.P.phoneMount.add(tpsGuns.phone);
   specter = new Specter();
 }
 
@@ -494,12 +706,14 @@ async function loadMission(idx) {
   nav.build(L.bounds);
   G.fixtures = L.fixtures.map((f, i) => ({ ...f, seed: Math.random() * 100, val: 1, flickT: 0, i, base: f.intensity, baseColor: new THREE.Color(f.color), glowBase: f.glow?.material?.emissiveIntensity }));
   G.power = L.fixtures.some((f) => f.power === false) ? 0 : 1;
-  G.enemies = L.enemies.map((e) => new Enemy(e.type, e.x, e.z));
+  await preloadGLB();
+  Enemy.nextId = 1; G.enemies = L.enemies.map((e) => new Enemy(e.type, e.x, e.z));
+  for (const p of net.peers.values()) p.av = null;
   G.items = L.items.map((it) => { if (it.mesh) scene.add(it.mesh); return { ...it, done: false, progress: 0 }; });
-  G.pickups = (L.pickups || []).map((p) => { const m = M.makePickup(p.type); m.position.set(p.x + rand(-0.6, 0.6), 0.15, p.z + rand(-0.6, 0.6)); scene.add(m); return { type: p.type, mesh: m, taken: false }; });
+  G.pickups = (L.pickups || []).map((p) => { if (p.type === 'ammo') p = { ...p, type: 'battery' }; const m = M.makePickup(p.type); m.position.set(p.x + rand(-0.6, 0.6), 0.15, p.z + rand(-0.6, 0.6)); scene.add(m); return { type: p.type, mesh: m, taken: false }; });
   G.triggers = L.triggers.map((t) => ({ ...t, fired: false }));
-  Object.assign(player, { health: 100, stamina: 100, sanity: 100, battery: 100, flash: true, crouch: 0, vy: 0, dead: false, deathT: 0, reloadT: 0, fireCd: 0, recoil: 0, ads: 0, cur: 'pistol', yaw: L.spawn.yaw, pitch: 0 });
-  player.weapons.pistol.mag = 12; player.weapons.pistol.reserve = 60; player.weapons.shotgun.mag = 6; player.weapons.shotgun.reserve = 18;
+  Object.assign(player, { health: 100, stamina: 100, sanity: 100, battery: 100, flash: true, crouch: 0, vy: 0, dead: false, deathT: 0, reloadT: 0, fireCd: 0, recoil: 0, ads: 0, cur: 'machete', swingT: 0, yaw: L.spawn.yaw, pitch: 0 });
+  G.sanct = L.sanctuaries || []; G.sanctOn = true; G.inSanct = null;
   player.pos.set(L.spawn.x, 0, L.spawn.z); player.vel.set(0, 0, 0);
   G.stats = { kills: 0, shots: 0, hits: 0, time: 0 };
   G.time = 0; G.blackout = 0; G.radioQ = []; G.radioT = 0; G.directorT = rand(25, 40); G.lightningT = rand(8, 15); G.stageIdx = -1; G.flowT = 0; G.gateOpen = 0;
@@ -511,6 +725,7 @@ async function loadMission(idx) {
   // briefing
   $('brief-title').textContent = def.title; $('brief-place').textContent = def.place; $('brief-time').textContent = def.time;
   $('brief-text').textContent = L.intro.map((l) => l[1]).join(' ');
+  $('brief-threats').textContent = def.threats || '';
   showScreen('briefing');
   G.state = 'briefing';
 }
@@ -522,13 +737,14 @@ function startMission() {
   lockPointer();
   queueRadio(G.level.intro);
   nextStage();
+  if (net.client) net.toHost({ t: 'sync' });
 }
 
 // ------------------------------------------------------------ Guion de misión
 const api = {
   radio: (l) => queueRadio(l),
   scare: (k, o) => scare(k, o),
-  spawnWave: (n) => { for (let i = 0; i < n; i++) spawnAtPoint(pick(['walker', 'walker', 'runner', 'crawler']), true); },
+  spawnWave: (n) => { for (let i = 0; i < n; i++) spawnAtPoint(pick(['cadejo', 'chupacabras', 'llorona', 'cadejo', 'sombreron', 'siguanaba']), true); },
   power: (f) => { G.power = f; audio.buzz(0.8); },
   unlock: (id) => G.items.forEach((i) => { if (i.id === id) i.locked = false; }),
   altar: () => {
@@ -542,10 +758,14 @@ function nextStage() {
   const L = G.level;
   if (G.stage?.onComplete) G.stage.onComplete(api);
   G.stageIdx++;
+  if (net.host) net.send({ t: 'stage', idx: G.stageIdx });
   if (G.stageIdx >= L.stages.length) return winMission();
   const st = G.stage = L.stages[G.stageIdx];
   G.stageCount = 0; G.surviveT = st.time || 0; G.spawnT = 1;
   if (G.stageIdx > 0) { audio.objective(); flashObjective(); }
+  const was = G.sanctOn; G.sanctOn = st.type !== 'survive';
+  if (was && !G.sanctOn && G.sanct.length) { legend('Las velas se apagan... no hay refugio'); G.fixtures.forEach((f) => { if (f.flicker === 'candle') f.base *= 0.15; }); }
+  if (!was && G.sanctOn) G.fixtures.forEach((f) => { if (f.flicker === 'candle') f.base = f.intensity; });
   st.onStart?.(api);
   updateObjectiveText();
 }
@@ -558,18 +778,21 @@ function flashObjective() { const o = $('obj'); o.classList.remove('flash'); voi
 function updateStage(dt) {
   const st = G.stage; if (!st) return;
   if (st.type === 'reach') {
-    if (Math.hypot(player.pos.x - st.pos.x, player.pos.z - st.pos.z) < st.r) nextStage();
+    if (!net.client && targets(true).some((t) => Math.hypot(t.pos.x - st.pos.x, t.pos.z - st.pos.z) < st.r)) nextStage();
   } else if (st.type === 'survive') {
     const before = Math.ceil(G.surviveT);
     G.surviveT -= dt; G.spawnT -= dt;
     if (Math.ceil(G.surviveT) !== before) updateObjectiveText();
     const alive = G.enemies.filter((e) => e.state !== 'dead').length;
     if (G.spawnT <= 0 && alive < st.maxAlive) { G.spawnT = st.spawnEvery * rand(0.7, 1.3); spawnAtPoint(pick(st.types), true); }
-    if (G.surviveT <= 0) nextStage();
+    if (G.surviveT <= 0 && !net.client) nextStage();
   }
 }
-function collectItem(it) {
+function collectItem(it, fromNet) {
+  if (net.client && !fromNet) { if (!it.sent) { it.sent = true; net.toHost({ t: 'collect', i: G.items.indexOf(it) }); } return; }
+  if (it.done) return;
   it.done = true;
+  if (net.host) net.send({ t: 'item', i: G.items.indexOf(it) });
   if (it.mesh) scene.remove(it.mesh);
   if (it.extra) scene.remove(it.extra);
   audio.pickup();
@@ -577,21 +800,26 @@ function collectItem(it) {
     G.stageCount++;
     G.stage.onItem?.(api, G.stageCount, it);
     updateObjectiveText(); flashObjective();
-    if (G.stageCount >= G.stage.need) nextStage();
+    if (G.stageCount >= G.stage.need && !net.client) nextStage();
   }
 }
+function addEnemy(type, x, z, opts = {}) {
+  if (net.client) return null;
+  const e = new Enemy(type, x, z, opts); G.enemies.push(e); return e;
+}
 function spawnAtPoint(type, alert) {
+  if (net.client) return null;
   const cands = G.level.spawnPoints.filter((p) => { const d = Math.hypot(p.x - player.pos.x, p.z - player.pos.z); return d > 12 && d < 45; });
   if (!cands.length) return;
   const camDir = camera.getWorldDirection(tmpV2);
   const hidden = cands.filter((p) => { const dx = p.x - player.pos.x, dz = p.z - player.pos.z, d = Math.hypot(dx, dz); return (dx * camDir.x + dz * camDir.z) / d < 0.2; });
   const p = pick(hidden.length ? hidden : cands);
-  const e = new Enemy(type, p.x + rand(-0.5, 0.5), p.z + rand(-0.5, 0.5), { alert });
-  G.enemies.push(e);
-  return e;
+  return addEnemy(type, p.x + rand(-0.5, 0.5), p.z + rand(-0.5, 0.5), { alert });
 }
 
 // ------------------------------------------------------------ Radio / subtítulos
+let legendT = 0;
+function legend(t) { const el = $('legend'); el.textContent = t; el.style.opacity = 1; clearTimeout(legendT); legendT = setTimeout(() => (el.style.opacity = 0), 2600); }
 function queueRadio(lines) { for (const l of lines) G.radioQ.push(l); }
 function updateRadio(dt) {
   G.radioT -= dt;
@@ -629,7 +857,7 @@ function scare(kind, o = {}) {
     case 'whisper': audio.whisper(behindPlayer(rand(1.5, 3)).add(new V3(rand(-2, 2), 0, rand(-2, 2)))); player.sanity -= 5; break;
     case 'footsteps': {
       for (let i = 0; i < 5; i++) setTimeout(() => { if (G.state === 'playing') audio.footstep(G.level.surface, 1.6, behindPlayer(6 - i)); }, i * 420);
-      if (Math.random() < 0.5) setTimeout(() => { if (G.state === 'playing') { const p = behindPlayer(5); G.enemies.push(new Enemy('walker', p.x, p.z, { alert: true })); } }, 2300);
+      if (Math.random() < 0.5) setTimeout(() => { if (G.state === 'playing') { const p = behindPlayer(5); if (!nav.blocked[nav.idx(p.x, p.z)]) { const e = addEnemy('cadejo', p.x, p.z, { alert: true }); if (e) { e.mode = 'freeze'; e.modeT = 1.2; } audio.growl(p, 1.3); } } }, 2300);
       break;
     }
     case 'specterHall': { const p = aheadClear(18); if (p && !specter.active) { specter.show(p.x, p.z, 'stand', 4); audio.whisper(p, 1.2); } break; }
@@ -637,6 +865,11 @@ function scare(kind, o = {}) {
     case 'faceFlash': faceScare(true); player.sanity -= 15; break;
     case 'stinger': audio.stinger(0.8); G.shake = 0.4; break;
     case 'slam': audio.slam(behindPlayer(3)); G.shake = 0.5; player.sanity -= 5; break;
+    case 'wail': { // "si se oye lejos, está cerca"
+      audio.wail(null, 0.9, true); legend('«¡Aaaay, mis hijos!»'); player.sanity -= 6;
+      if (Math.random() < 0.6) setTimeout(() => { if (G.state !== 'playing') return; const p = behindPlayer(rand(6, 9)); if (!nav.blocked[nav.idx(p.x, p.z)]) addEnemy('llorona', p.x, p.z, { rise: true }); }, 3000);
+      break;
+    }
     case 'scream': { const a = Math.random() * 6; audio.scream(new V3(player.pos.x + Math.cos(a) * 25, 2, player.pos.z + Math.sin(a) * 25), 1); break; }
     case 'lightsOut':
       audio.buzz(0.6); G.blackout = 7; player.flashFlicker = 1.4; player.sanity -= 8;
@@ -648,7 +881,7 @@ function scare(kind, o = {}) {
         const p = behindPlayer(o.dist || 6).add(new V3(rand(-1.5, 1.5), 0, rand(-1.5, 1.5)));
         const t = tmpV.set(p.x, 0, p.z);
         if (nav.blocked[nav.idx(t.x, t.z)]) continue;
-        G.enemies.push(new Enemy(Math.random() < 0.5 ? 'crawler' : 'walker', p.x, p.z, { alert: true }));
+        addEnemy(Math.random() < 0.5 ? 'chupacabras' : 'cadejo', p.x, p.z, { alert: true });
       }
       audio.scream(behindPlayer(5), 1); G.shake = 0.3;
       break;
@@ -657,18 +890,20 @@ function scare(kind, o = {}) {
       const graves = G.level.graves; if (!graves) return scare('ambush');
       const near = graves.filter((g) => { const d = Math.hypot(g.x - player.pos.x, g.z - player.pos.z); return d > 5 && d < 16 && !nav.blocked[nav.idx(g.x, g.z)]; });
       const n = Math.min(o.count || 3, near.length);
-      for (let i = 0; i < n; i++) { const g = near.splice(Math.floor(Math.random() * near.length), 1)[0]; const e = new Enemy(Math.random() < 0.3 ? 'crawler' : 'walker', g.x, g.z, { rise: true }); G.enemies.push(e); setTimeout(() => audio.groan(e.eye, 0.8, 2), i * 300); }
+      for (let i = 0; i < n; i++) { const g = near.splice(Math.floor(Math.random() * near.length), 1)[0]; const e = addEnemy(Math.random() < 0.6 ? 'chupacabras' : 'llorona', g.x, g.z, { rise: true }); if (e) setTimeout(() => e.voice('alert'), i * 400); }
       if (n) { audio.stinger(0.6); G.shake = 0.3; }
       break;
     }
   }
 }
 function director(dt) {
+  if (G.inSanct) return;
   G.directorT -= dt * (player.sanity < 35 ? 2 : 1);
   if (G.directorT > 0) return;
   G.directorT = rand(22, 45);
   const r = Math.random();
-  if (r < 0.25) scare('whisper');
+  if (r < 0.18) scare('whisper');
+  else if (r < 0.32) scare('wail');
   else if (r < 0.45) scare('footsteps');
   else if (r < 0.6) scare('scream');
   else if (r < 0.72) { audio.metal(behindPlayer(rand(8, 15))); }
@@ -677,6 +912,13 @@ function director(dt) {
 }
 
 // ------------------------------------------------------------ Jugador
+function respawn() {
+  let p = G.level.spawn, bd = 1e9;
+  for (const s of G.sanct) { const d = Math.hypot(s.x - player.pos.x, s.z - player.pos.z); if (d < bd) { bd = d; p = s; } }
+  player.pos.set(p.x + rand(-0.8, 0.8), 0, p.z + rand(-0.8, 0.8)); player.vel.set(0, 0, 0);
+  Object.assign(player, { dead: false, health: 60, sanity: 70, stamina: 100, deathT: 0 });
+  horror.uniforms.black.value = 0; toast('Despiertas en tierra santa');
+}
 function hurtPlayer(n, from) {
   if (player.dead) return;
   player.health -= n; G.damageFx = Math.min(1, G.damageFx + n / 30); G.shake = Math.max(G.shake, 0.45);
@@ -685,70 +927,74 @@ function hurtPlayer(n, from) {
   if (player.health <= 0) killPlayer();
 }
 function killPlayer() {
+  if (net.on) {
+    player.dead = true; player.health = 0; player.deathT = 0; player.respawnT = 8;
+    audio.stinger(0.6); legend('Caíste... reaparecerás en la iglesia'); sendState(true);
+    return;
+  }
   player.dead = true; player.health = 0; player.deathT = 0; G.state = 'dying';
   audio.stinger(0.6);
 }
-function weapon() { return player.weapons[player.cur]; }
-function reload() {
-  const w = weapon();
-  if (player.reloadT > 0 || w.mag >= w.size || w.reserve <= 0) return;
-  player.reloadT = player.cur === 'shotgun' ? 1.6 : 1.25; audio.reload(player.cur);
-}
-function finishReload() {
-  const w = weapon(); const n = Math.min(w.size - w.mag, w.reserve); w.mag += n; w.reserve -= n;
-}
+// santuarios: iglesias y capillas donde las criaturas no pueden entrar
+function sanctAt(x, z, pad = 0) { if (!G.sanctOn) return null; for (const s of G.sanct) if (Math.hypot(x - s.x, z - s.z) < s.r + pad) return s; return null; }
+const playerSafe = () => !!sanctAt(player.pos.x, player.pos.z);
 const raycaster = new THREE.Raycaster();
-function shoot() {
-  const w = weapon();
-  if (player.reloadT > 0 || player.switchT > 0) return;
-  if (w.mag <= 0) { audio.dryFire(); player.fireCd = 0.3; if (w.reserve > 0) reload(); return; }
-  w.mag--; G.stats.shots++;
-  const sg = player.cur === 'shotgun';
-  player.fireCd = sg ? 0.85 : 0.2;
-  audio.gunshot(player.cur);
-  player.recoil += sg ? 1 : 0.45;
-  G.shake = Math.max(G.shake, sg ? 0.35 : 0.12);
-  // destello
-  muzzleLight.intensity = sg ? 60 : 35; vm.flash.visible = true; vm.flashT = 0.05; vm.flash.material.rotation = Math.random() * 6;
-  const origin = camera.getWorldPosition(new V3());
-  const fwd = camera.getWorldDirection(new V3());
-  const spread = (sg ? 0.07 : 0.012) * (1 - player.ads * 0.6) * (player.vel.length() > 3 ? 1.8 : 1);
-  const pellets = sg ? 9 : 1;
-  let hitAny = false, killed = false;
-  // eco: alerta a criaturas cercanas
-  for (const e of G.enemies) if (e.state !== 'dead' && e.pos.distanceTo(player.pos) < 38) { e.alert = true; e.lastSeen.copy(player.pos); }
-  for (let i = 0; i < pellets; i++) {
-    const d = fwd.clone().add(new V3(rand(-spread, spread), rand(-spread, spread), rand(-spread, spread))).normalize();
-    const wt = world.raycast(origin, d, 120);
-    raycaster.set(origin, d); raycaster.far = wt;
-    const hits = raycaster.intersectObjects(hitMeshes, false);
-    if (hits.length) {
-      const h = hits[0], e = h.object.userData.enemy, head = h.object.userData.part === 'head';
-      const dmg = (sg ? 15 : 36) * (head ? (sg ? 1.6 : 2.6) : 1) * (h.distance > 18 && sg ? 0.5 : 1);
-      if (e.damage(dmg, h.object.userData.part, d)) killed = true;
-      hitAny = true;
-      blood.emit(h.point, d.clone().multiplyScalar(2).setY(1), 1.4, 0x6a0000, 0.9, head ? 16 : 8);
-      if (Math.random() < 0.3) audio.flesh(h.point);
-    } else if (wt < 120) {
-      const p = origin.clone().addScaledVector(d, wt - 0.02);
-      sparks.emit(p, d.clone().multiplyScalar(-1.5), 1.2, 0xffa050, 0.25, 3);
-      dust.emit(p, d.clone().multiplyScalar(-0.5), 0.3, 0x555048, 0.8, 2);
-    }
+// machete: tajo con preparación, golpe y recuperación; cuesta estamina
+function swing() {
+  if (player.swingT > 0 || player.stamina < 8) return;
+  player.swingT = 0.62; player.swingHit = false; player.swingSide = -player.swingSide;
+  player.stamina -= 10; G.stats.shots++;
+}
+function swingStrike() {
+  audio.whoosh(player.pos.clone().setY(1.4));
+  const origin = camera.getWorldPosition(new V3()), fwd = camera.getWorldDirection(new V3());
+  let best = null, bd = 1e9;
+  for (const e of G.enemies) {
+    if (e.state === 'dead' || e.state === 'rise') continue;
+    const c = tmpV3.copy(e.pos).setY(e.pos.y + (e.kind === 'cadejo' ? 0.8 : 1.1)), to = c.clone().sub(origin);
+    const d = to.length(), reach = 2.3 + (e.cfg.r - 0.35);
+    if (d > reach + 0.5) continue;
+    to.divideScalar(d);
+    const flat = Math.hypot(to.x, to.z) > 0 ? (to.x * fwd.x + to.z * fwd.z) / (Math.hypot(to.x, to.z) * Math.hypot(fwd.x, fwd.z)) : 1;
+    if (flat < 0.5 || world.raycast(origin, to, d) < d - 0.4) continue;
+    if (d < bd) { bd = d; best = { e, to, c }; }
   }
-  if (hitAny) { G.stats.hits++; hitMarker(killed); }
+  if (best) {
+    const { e, to, c } = best, crit = Math.random() < 0.22;
+    const dmg = (e.type === 'cadejo_negro' ? 26 : 34) * (crit ? 1.7 : 1);
+    const dir = to.clone().setY(0).normalize();
+    let killed = false;
+    if (net.client) net.toHost({ t: 'hit', nid: e.nid, dmg, crit, dx: dir.x, dz: dir.z });
+    else killed = e.damage(dmg, crit ? 'head' : 'body', dir);
+    G.stats.hits++; hitMarker(killed);
+    audio.flesh(c); if (crit) audio.flesh(c);
+    blood.emit(c, to.clone().multiplyScalar(2.5).setY(1.2), 1.6, 0x6a0000, 0.9, crit ? 18 : 10);
+    G.shake = Math.max(G.shake, 0.25); player.recoil = 0.5;
+    if (e.kind === 'llorona' && !killed) e.teleport?.(bd);
+  } else {
+    const t = world.raycast(origin, fwd, 2.1);
+    if (t < 2.1) { const p = origin.clone().addScaledVector(fwd, t - 0.03); sparks.emit(p, fwd.clone().multiplyScalar(-1.5), 1.2, 0xffc070, 0.25, 6); audio.metal(p); G.shake = Math.max(G.shake, 0.15); }
+  }
+  for (const e of G.enemies) if (e.state !== 'dead' && e.pos.distanceTo(player.pos) < 10) { e.alert = true; e.lastSeen.copy(player.pos); }
 }
 function hitMarker(kill) { const h = $('hitmarker'); h.className = kill ? 'kill' : 'hit'; void h.offsetWidth; h.classList.add('show'); }
 
 function updatePlayer(dt) {
-  if (player.dead) return;
-  const w = weapon();
+  if (player.dead) {
+    if (net.on) {
+      player.deathT += dt; player.respawnT -= dt;
+      horror.uniforms.black.value = player.respawnT > 1 ? Math.min(0.85, player.deathT * 0.4) : 0;
+      if (player.respawnT <= 0) respawn();
+    }
+    return;
+  }
   // estamina / agacharse / correr
   const moving = keys.KeyW || keys.KeyA || keys.KeyS || keys.KeyD;
   const crouching = keys.ControlLeft || keys.KeyC;
   player.crouch = lerp(player.crouch, crouching ? 1 : 0, Math.min(1, dt * 10));
-  const sprint = keys.ShiftLeft && moving && player.stamina > 1 && !crouching && player.ads < 0.3 && keys.KeyW;
-  player.stamina = clamp(player.stamina + (sprint ? -22 : 14) * dt, 0, 100);
-  const speed = sprint ? 5.6 : crouching ? 1.7 : player.ads > 0.5 ? 2.2 : 3.4;
+  const sprint = keys.ShiftLeft && moving && player.stamina > 1 && !crouching && keys.KeyW;
+  player.stamina = clamp(player.stamina + (sprint ? -16 : player.swingT > 0 ? 0 : 15) * dt, 0, 100);
+  const speed = sprint ? 6.6 : crouching ? 1.7 : 3.5;
   const fwd = tmpV.set(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   const right = tmpV2.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
   const wish = new V3();
@@ -775,14 +1021,20 @@ function updatePlayer(dt) {
     }
   }
   // armas
-  player.fireCd -= dt; player.switchT -= dt;
-  if (player.reloadT > 0) { player.reloadT -= dt; if (player.reloadT <= 0) finishReload(); }
-  if (mouseDown && player.fireCd <= 0 && G.state === 'playing') shoot();
-  player.ads = lerp(player.ads, mouseRight && !sprint ? 1 : 0, Math.min(1, dt * 12));
+  if (mouseDown && G.state === 'playing') swing();
+  if (player.swingT > 0) { player.swingT -= dt; if (!player.swingHit && player.swingT < 0.4) { player.swingHit = true; swingStrike(); } }
+  player.ads = 0;
   player.recoil = Math.max(0, player.recoil - dt * 5);
-  if (w.mag === 0 && w.reserve > 0 && player.reloadT <= 0 && player.fireCd <= 0) reload();
+  // iglesias: refugio, curación y recarga lenta del celular
+  const sa = sanctAt(player.pos.x, player.pos.z);
+  if (sa !== G.inSanct) {
+    if (sa) { legend(sa.name.toUpperCase()); toast('REFUGIO: aquí no pueden entrar'); audio.objective(); }
+    else if (G.inSanct) toast('Saliste del refugio');
+    G.inSanct = sa;
+  }
+  if (sa) { player.health = Math.min(100, player.health + 6 * dt); player.sanity = Math.min(100, player.sanity + 9 * dt); player.battery = Math.min(100, player.battery + 1.5 * dt); }
   // linterna
-  if (player.flash) player.battery = Math.max(0, player.battery - dt * 0.5);
+  if (player.flash) player.battery = Math.max(0, player.battery - dt * 0.45);
   player.flashFlicker = Math.max(0, player.flashFlicker - dt);
   // cordura
   let lit = player.flash && player.battery > 0;
@@ -796,15 +1048,14 @@ function updatePlayer(dt) {
     if (p.mesh.position.distanceTo(tmpV.copy(player.pos).setY(0.2)) < 1.3) {
       let ok = false;
       if (p.type === 'health' && player.health < 100) { player.health = Math.min(100, player.health + 40); ok = true; }
-      if (p.type === 'ammo') { player.weapons.pistol.reserve += 24; player.weapons.shotgun.reserve += 8; ok = true; }
-      if (p.type === 'battery' && player.battery < 95) { player.battery = Math.min(100, player.battery + 60); ok = true; }
-      if (ok) { p.taken = true; scene.remove(p.mesh); audio.pickup(); toast({ health: '+40 SALUD', ammo: '+MUNICIÓN', battery: '+BATERÍA' }[p.type]); }
+      if (p.type === 'battery' && player.battery < 95) { player.battery = Math.min(100, player.battery + 45); ok = true; }
+      if (ok) { p.taken = true; scene.remove(p.mesh); audio.pickup(); toast({ health: '+40 SALUD', battery: '+BATERÍA CELULAR' }[p.type]); }
     }
   }
   // interacción
   let best = null, bd = 1e9;
   for (const it of G.items) {
-    if (it.done || it.locked) continue;
+    if (it.done || it.locked || it.sent) continue;
     if (it.mesh) { it.mesh.rotation.y += dt * 1.5; it.mesh.position.y = it.pos.y + Math.sin(G.time * 2) * 0.05; }
     const d = Math.hypot(it.pos.x - player.pos.x, it.pos.z - player.pos.z);
     if (d < (it.static ? 2.3 : 1.9) && d < bd) { bd = d; best = it; }
@@ -850,29 +1101,29 @@ function updateViewModel(dt) {
   const fps = player.view === 'fps' && !player.dead;
   vm.root.visible = fps;
   soldier.root.visible = !fps && !player.dead;
-  const sg = player.cur === 'shotgun';
-  vm.pistol.visible = !sg; vm.shotgun.visible = sg;
-  tpsGuns.pistol.visible = !sg; tpsGuns.shotgun.visible = sg;
-  // posición del arma (cadera / apuntando)
-  const hip = sg ? new V3(0.2, -0.22, -0.42) : new V3(0.17, -0.19, -0.36);
-  const ads = sg ? new V3(0, -0.145, -0.34) : new V3(0, -0.118, -0.3);
-  const p = hip.lerp(ads, player.ads);
-  const hs = Math.hypot(player.vel.x, player.vel.z);
-  p.x += Math.cos(player.bob) * 0.012 * (1 - player.ads * 0.8);
-  p.y += Math.abs(Math.sin(player.bob)) * 0.012 * (1 - player.ads * 0.8) - (keys.ShiftLeft && hs > 4 ? 0.05 : 0);
-  p.z += player.recoil * 0.06;
-  let rx = player.recoil * 0.25, rz = 0;
-  if (player.reloadT > 0) { const k = Math.sin(Math.min(1, player.reloadT / (sg ? 1.6 : 1.25)) * Math.PI); p.y -= k * 0.12; rx -= k * 0.6; rz = k * 0.4; }
-  if (player.switchT > 0) p.y -= player.switchT * 0.6;
-  vm.root.position.lerp(p, Math.min(1, dt * 18));
-  vm.root.rotation.set(rx, 0, rz);
-  vm.hands.position.set(0, 0, sg ? -0.05 : 0);
-  // destello de boca de cañón
-  const gun = fps ? (sg ? vm.shotgun : vm.pistol) : tpsGuns[player.cur];
-  gun.userData.muzzle.getWorldPosition(vm.flash.position);
-  if (vm.flashT > 0) { vm.flashT -= dt; if (vm.flashT <= 0) vm.flash.visible = false; }
-  muzzleLight.position.copy(vm.flash.position);
-  muzzleLight.intensity = Math.max(0, muzzleLight.intensity - dt * 900);
+  const hs = Math.hypot(player.vel.x, player.vel.z), run = keys.ShiftLeft && hs > 4;
+  const bx = Math.cos(player.bob) * (run ? 0.03 : 0.012), by = Math.abs(Math.sin(player.bob)) * (run ? 0.035 : 0.012);
+  vm.root.position.set(bx, by - (run ? 0.03 : 0), 0);
+  // machete: reposo -> preparación (atrás, arriba) -> tajo diagonal -> recuperación
+  const S = player.swingT, side = player.swingSide;
+  let mp = new V3(0.22, -0.2, -0.34), mr = new THREE.Euler(0.35, 0.15, -0.25);
+  if (S > 0) {
+    const t = 1 - S / 0.62;
+    if (t < 0.32) { const k = t / 0.32; mp.lerp(new V3(0.3 * side, 0.02, -0.22), k); mr.set(lerp(0.35, 1.25, k), side * 0.6 * k, lerp(-0.25, side * 0.9, k)); }
+    else if (t < 0.55) { const k = (t - 0.32) / 0.23; mp.set(lerp(0.3 * side, -0.25 * side, k), lerp(0.02, -0.3, k), lerp(-0.22, -0.5, Math.sin(k * Math.PI) * 0.6 + 0.4 * k)); mr.set(lerp(1.25, -0.9, k), side * lerp(0.6, -0.4, k), side * lerp(0.9, 1.4, k)); }
+    else { const k = (t - 0.55) / 0.45, e = k * k * (3 - 2 * k); mp.set(lerp(-0.25 * side, 0.22, e), lerp(-0.3, -0.2, e), lerp(-0.5, -0.34, e)); mr.set(lerp(-0.9, 0.35, e), lerp(-0.4 * side, 0.15, e), lerp(1.4 * side, -0.25, e)); }
+  }
+  if (run && S <= 0) { mp.y -= 0.05; mr.x -= 0.4; }
+  vm.mGrip.position.lerp(mp, Math.min(1, dt * (S > 0 ? 30 : 12)));
+  vm.mGrip.quaternion.slerp(new THREE.Quaternion().setFromEuler(mr), Math.min(1, dt * (S > 0 ? 30 : 12)));
+  // celular: levantado, con temblor de nervios (más cuando hay miedo)
+  const trem = (0.0015 + G.fear * 0.004) * (Math.random() - 0.5);
+  vm.pGrip.position.set(-0.24 + trem, -0.22 + (run ? -0.03 : 0) + trem, -0.46);
+  vm.pGrip.rotation.set(-0.35 + (run ? 0.25 : 0), 0.55, 0.1);
+  vm.hands.userData.r.position.set(vm.mGrip.position.x + 0.03, vm.mGrip.position.y - 0.08, vm.mGrip.position.z + 0.2);
+  vm.hands.userData.l.position.set(vm.pGrip.position.x - 0.02, vm.pGrip.position.y - 0.1, vm.pGrip.position.z + 0.2);
+  M.mats().screen.emissiveIntensity = player.battery > 0 ? 0.12 + player.battery / 600 : 0;
+  muzzleLight.intensity = 0;
   // soldado en tercera persona
   if (!fps) {
     const s = soldier;
@@ -880,7 +1131,7 @@ function updateViewModel(dt) {
     const a = Math.sin(player.bob) * Math.min(1, hs / 3) * 0.7;
     s.P.lHip.rotation.x = a; s.P.rHip.rotation.x = -a;
     s.P.lKn.rotation.x = Math.max(0, -a) * 1.2; s.P.rKn.rotation.x = Math.max(0, a) * 1.2;
-    s.P.arms.rotation.x = player.pitch * -1 + player.recoil * -0.2;
+    s.P.arms.rotation.x = player.pitch * -1 * 0.6 + (player.swingT > 0 ? Math.sin((1 - player.swingT / 0.62) * Math.PI * 2) * 0.8 : 0);
     s.P.hips.position.y = lerp(0.95, 0.6, player.crouch) + Math.abs(Math.sin(player.bob)) * 0.03;
     s.P.lKn.rotation.x += player.crouch * 1.2; s.P.rKn.rotation.x += player.crouch * 1.2; s.P.lHip.rotation.x -= player.crouch * 0.9; s.P.rHip.rotation.x -= player.crouch * 0.9;
   }
@@ -893,10 +1144,10 @@ function updateFlashlight(dt) {
   aimPoint.copy(camPos).addScaledVector(fwd, Math.min(t, 40));
   if (player.view === 'fps' || player.dead) {
     const right = tmpV3.set(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
-    flashlight.position.copy(camPos).addScaledVector(right, 0.1).addScaledVector(fwd, 0.5).add(new V3(0, -0.08, 0));
+    flashlight.position.copy(camPos).addScaledVector(right, -0.17).addScaledVector(fwd, 0.45).add(new V3(0, -0.1, 0));
   } else {
     flashlight.position.set(player.pos.x, player.pos.y + lerp(1.4, 0.95, player.crouch), player.pos.z).addScaledVector(fwd, 0.45);
-    flashlight.position.x += Math.cos(player.yaw) * 0.15; flashlight.position.z -= Math.sin(player.yaw) * 0.15;
+    flashlight.position.x -= Math.cos(player.yaw) * 0.2; flashlight.position.z += Math.sin(player.yaw) * 0.2;
   }
   flashlight.target.position.copy(aimPoint);
   // luz de relleno muy tenue para que el arma / el soldado no sean una silueta negra
@@ -906,7 +1157,7 @@ function updateFlashlight(dt) {
   let k = 1;
   if (player.battery < 15) k = Math.random() < 0.08 ? 0.1 : 0.55 + player.battery / 40;
   if (player.flashFlicker > 0) k = Math.random() < 0.5 ? 0 : 0.4;
-  const I = on ? 70 * k * clamp(t / 4.5, 0.3, 1) : 0; // adaptación: evita quemar superficies muy cercanas
+  const I = on ? 48 * k * clamp(t / 4, 0.3, 1) : 0; // adaptación: evita quemar superficies muy cercanas
   flashlight.intensity = I;
   // luz rebotada en la superficie iluminada (simula iluminación indirecta)
   flashBounce.position.copy(aimPoint).addScaledVector(fwd, -0.6);
@@ -996,19 +1247,18 @@ const markerEls = [];
 let toastT = 0;
 function toast(t) { const el = $('toast'); el.textContent = t; el.style.opacity = 1; toastT = 1.6; }
 function updateHUD(dt) {
-  const w = weapon();
   $('hp-bar').style.width = `${Math.max(0, player.health)}%`;
   $('st-bar').style.width = `${player.stamina}%`;
   $('sa-bar').style.width = `${player.sanity}%`;
   $('bat-bar').style.width = `${player.battery}%`;
   $('bat-bar').style.background = player.battery < 15 ? '#a33' : '#cfc9a8';
-  $('ammo').innerHTML = `${w.mag}<small> / ${w.reserve}</small>`;
-  $('wname').textContent = player.cur === 'shotgun' ? 'ESCOPETA M-87' : 'PISTOLA 9MM';
-  $('ammo').classList.toggle('low', w.mag <= Math.ceil(w.size / 4));
-  $('reload-hint').style.opacity = player.reloadT > 0 ? 1 : w.mag === 0 && w.reserve === 0 ? 1 : 0;
-  $('reload-hint').textContent = player.reloadT > 0 ? 'RECARGANDO...' : 'SIN MUNICIÓN';
-  $('crosshair').style.opacity = player.ads > 0.6 ? 0.25 : 0.85;
-  $('crosshair').style.setProperty('--gap', `${6 + Math.hypot(player.vel.x, player.vel.z) * 2 + player.recoil * 8}px`);
+  $('ammo').innerHTML = `${Math.round(player.battery)}<small>%</small>`;
+  $('wname').textContent = 'MACHETE · CELULAR';
+  $('ammo').classList.toggle('low', player.battery < 15);
+  $('reload-hint').style.opacity = G.inSanct ? 1 : player.stamina < 10 ? 1 : 0;
+  $('reload-hint').textContent = G.inSanct ? 'EN REFUGIO' : 'SIN ALIENTO';
+  $('crosshair').style.opacity = 0.5;
+  $('crosshair').style.setProperty('--gap', `${5 + Math.hypot(player.vel.x, player.vel.z)}px`);
   $('view-ind').textContent = player.view === 'fps' ? '1ª PERSONA [V]' : '3ª PERSONA [V]';
   $('sanity-warn').style.opacity = player.sanity < 25 ? 0.6 + Math.sin(G.time * 5) * 0.4 : 0;
   if (toastT > 0) { toastT -= dt; if (toastT <= 0) $('toast').style.opacity = 0; }
@@ -1040,10 +1290,11 @@ let hbT = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const pl = G.state === 'playing'; if (pl !== frame.pl) { frame.pl = pl; document.body.classList.toggle('playing', pl); }
   if (!G.level) return;
   horror.uniforms.time.value = now / 1000;
-  if (G.state === 'playing' || G.state === 'dying') {
-    G.time += dt; G.stats.time += dt;
+  if (G.state === 'playing' || G.state === 'dying' || (net.on && G.state === 'paused')) {
+    G.time += dt; G.stats.time += dt; M.creatureTime.value = G.time;
     if (G.state === 'playing') { updatePlayer(dt); updateStage(dt); director(dt); updateRadio(dt); }
     if (G.state === 'dying') {
       player.deathT += dt;
@@ -1052,8 +1303,9 @@ function frame(now) {
     }
     if (G.state !== 'dying' || player.deathT < 3) {
       G.flowT -= dt;
-      if (G.flowT <= 0) { G.flowT = 0.35; nav.flow(player.pos.x, player.pos.z); }
+      if (G.flowT <= 0 && !net.client) { G.flowT = 0.35; nav.flow(targets().map((t) => [t.pos.x, t.pos.z])); }
       for (const e of G.enemies) e.update(dt);
+      updateNet(dt);
       G.enemies = G.enemies.filter((e) => !e.removed);
       specter.update(dt);
     }
@@ -1113,25 +1365,193 @@ addEventListener('keydown', (e) => {
   if (G.state === 'briefing' && (e.code === 'Enter' || e.code === 'Space')) { startMission(); return; }
   if (G.state !== 'playing') return;
   if (e.code === 'KeyE') ePressed = true;
-  if (e.code === 'KeyR') reload();
   if (e.code === 'KeyF') { player.flash = !player.flash; audio.click(); }
   if (e.code === 'KeyV') player.view = player.view === 'fps' ? 'tps' : 'fps';
-  if ((e.code === 'Digit1' && player.cur !== 'pistol') || (e.code === 'Digit2' && player.cur !== 'shotgun') || e.code === 'KeyQ') {
-    player.cur = e.code === 'Digit1' ? 'pistol' : e.code === 'Digit2' ? 'shotgun' : player.cur === 'pistol' ? 'shotgun' : 'pistol';
-    player.reloadT = 0; player.switchT = 0.35; audio.reload('pistol');
-  }
   if (e.code === 'Escape' && G.pointerFallback) pause();
   if (['Space', 'ControlLeft', 'Tab'].includes(e.code)) e.preventDefault();
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
-addEventListener('wheel', (e) => {
-  if (G.state !== 'playing') return;
-  player.cur = player.cur === 'pistol' ? 'shotgun' : 'pistol'; player.reloadT = 0; player.switchT = 0.35;
-});
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; mouseDown = mouseRight = false; });
 
+// ------------------------------------------------------------ Cooperativo en Wi-Fi local
+const MODES = ['stalk', 'freeze', 'burst'], STATES = ['idle', 'rise', 'hunt', 'dead'], TYPES = Object.keys(ETYPES);
+let netT = 0, esT = 0;
+// jugadores vivos en esta misión (el local y los remotos)
+function targets(all) {
+  const out = [];
+  if (!player.dead || all) out.push(player);
+  if (net.on) for (const p of net.peers.values()) if (p.pos && (!p.dead || all) && p.mis === G.missionIdx) out.push(p);
+  if (!out.length) out.push(player);
+  return out;
+}
+function sendState(now) {
+  if (!net.on || !G.level) return;
+  net.send({ t: 'p', mis: G.missionIdx, x: +player.pos.x.toFixed(2), y: +player.pos.y.toFixed(2), z: +player.pos.z.toFixed(2), yaw: +player.yaw.toFixed(3), pitch: +player.pitch.toFixed(3),
+    fl: player.flash && player.battery > 0 ? 1 : 0, cr: +player.crouch.toFixed(2), sw: player.swingT > 0 ? 1 : 0, hp: Math.round(player.health), dead: player.dead ? 1 : 0, now: now ? 1 : 0 });
+}
+function makeAvatar(p) {
+  const s = M.makeSoldier();
+  const mach = M.makeMachete(); mach.rotation.x = -0.9; s.P.gunMount.add(mach);
+  const ph = M.makePhone(); ph.rotation.set(-0.3, Math.PI, 0); s.P.phoneMount.add(ph);
+  const light = new THREE.SpotLight(0xe4f0ff, 0, 24, 0.78, 0.9, 1.6); scene.add(light, light.target);
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+  const g = cv.getContext('2d'); g.font = 'bold 30px Georgia'; g.textAlign = 'center'; g.fillStyle = '#cfe6ee'; g.shadowColor = '#000'; g.shadowBlur = 8; g.fillText(p.name, 128, 42);
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), transparent: true, depthWrite: false, opacity: 0.8 }));
+  tag.scale.set(1.2, 0.3, 1); tag.position.y = 2.05; s.root.add(tag);
+  scene.add(s.root);
+  return { s, light, bob: 0, swing: 0, last: new V3() };
+}
+function updateNet(dt) {
+  if (!net.on) return;
+  netT -= dt; if (netT <= 0) { netT = 0.066; sendState(); }
+  // anfitrión: estado de las criaturas ~10 Hz
+  if (net.host) {
+    esT -= dt;
+    if (esT <= 0) {
+      esT = 0.1;
+      net.send({ t: 'es', mis: G.missionIdx, sv: +G.surviveT.toFixed(1), e: G.enemies.filter((e) => !e.removed).map((e) => [e.nid, TYPES.indexOf(e.type), +e.pos.x.toFixed(2), +e.pos.y.toFixed(2), +e.pos.z.toFixed(2), +e.yaw.toFixed(2), Math.max(0, MODES.indexOf(e.mode)), e.alert ? 1 : 0, +(e.attackT || 0).toFixed(2), +Math.max(0, e.stagger).toFixed(2), Math.max(0, STATES.indexOf(e.state))]) });
+      // ¿cayeron todos?
+      if (player.dead && targets(true).every((t) => t.dead)) { net.send({ t: 'wipe' }); gameOver(); }
+    }
+  }
+  // avatares de los compañeros
+  for (const p of net.peers.values()) {
+    if (!p.pos || p.mis !== G.missionIdx) { if (p.av) p.av.s.root.visible = false; continue; }
+    if (!p.av) p.av = makeAvatar(p);
+    const a = p.av, r = a.s.root, P = a.s.P;
+    r.visible = true;
+    r.position.lerp(p.pos, Math.min(1, dt * 12));
+    let dy = p.yaw + Math.PI - r.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); r.rotation.y += dy * Math.min(1, dt * 12);
+    const hs = a.last.distanceTo(r.position) / Math.max(dt, 1e-4); a.last.copy(r.position);
+    a.bob += dt * Math.min(hs, 7) * 2.3;
+    const sw = Math.sin(a.bob) * Math.min(1, hs / 3) * 0.7;
+    P.lHip.rotation.x = sw - p.cr * 0.9; P.rHip.rotation.x = -sw - p.cr * 0.9;
+    P.lKn.rotation.x = Math.max(0, -sw) * 1.2 + p.cr * 1.2; P.rKn.rotation.x = Math.max(0, sw) * 1.2 + p.cr * 1.2;
+    P.hips.position.y = lerp(0.95, 0.6, p.cr) + Math.abs(Math.sin(a.bob)) * 0.03;
+    a.swing = p.sw ? Math.min(1, a.swing + dt * 3) : 0;
+    P.arms.rotation.x = -p.pitch * 0.6 + (p.sw ? Math.sin(a.swing * Math.PI * 2) * 0.8 : 0);
+    r.rotation.z = p.dead ? damp(r.rotation.z, Math.PI / 2, 4, dt) : damp(r.rotation.z, 0, 8, dt);
+    // luz del celular del compañero
+    const fwd = tmpV3.set(-Math.sin(p.yaw) * Math.cos(p.pitch), Math.sin(p.pitch), -Math.cos(p.yaw) * Math.cos(p.pitch));
+    a.light.position.set(r.position.x - Math.cos(p.yaw) * 0.2, r.position.y + lerp(1.35, 0.9, p.cr), r.position.z + Math.sin(p.yaw) * 0.2).addScaledVector(fwd, 0.4);
+    a.light.target.position.copy(a.light.position).addScaledVector(fwd, 10);
+    a.light.intensity = p.fl && !p.dead ? 40 : 0;
+  }
+}
+// ---- mensajes
+net.onMsg('p', (m) => {
+  const p = net.peers.get(m.from); if (!p) return;
+  if (!p.pos) p.pos = new V3();
+  p.pos.set(m.x, m.y, m.z); Object.assign(p, { yaw: m.yaw, pitch: m.pitch, fl: m.fl, flash: !!m.fl, battery: 100, cr: m.cr, crouch: m.cr, sw: m.sw, hp: m.hp, dead: !!m.dead, mis: m.mis });
+});
+net.onMsg('es', (m) => {
+  if (!net.client || !G.level || m.mis !== G.missionIdx) return;
+  G.surviveT = m.sv; if (G.stage?.type === 'survive') updateObjectiveText();
+  const seen = new Set();
+  for (const [nid, ti, x, y, z, yaw, mo, al, atk, stg, st] of m.e) {
+    seen.add(nid);
+    let e = G.enemies.find((q) => q.nid === nid);
+    if (!e) { if (STATES[st] === 'dead') continue; e = new Enemy(TYPES[ti], x, z, { nid, rise: STATES[st] === 'rise' }); if (STATES[st] !== 'rise') e.pos.y = y; G.enemies.push(e); }
+    e.net = { x, y, z, yaw, mode: MODES[mo], alert: !!al, atk, stg };
+    e.missing = 0;
+    if (STATES[st] === 'dead' && e.state !== 'dead') e.die();
+    if (STATES[st] === 'hunt' && e.state === 'idle') e.state = 'hunt';
+  }
+  for (const e of G.enemies) if (!seen.has(e.nid) && e.state !== 'dead') { e.missing = (e.missing || 0) + 1; if (e.missing > 15) { e.die(); e.remove(); } }
+});
+net.onMsg('hit', (m) => { if (!net.host) return; const e = G.enemies.find((q) => q.nid === m.nid); if (e && e.state !== 'dead') e.damage(m.dmg, m.crit ? 'head' : 'body', new V3(m.dx, 0, m.dz)); });
+net.onMsg('hurt', (m) => { if (G.state === 'playing' && !player.dead) hurtPlayer(m.dmg, new V3(m.x, 0, m.z)); });
+net.onMsg('collect', (m) => { if (net.host && G.items[m.i]) collectItem(G.items[m.i]); });
+net.onMsg('item', (m) => { if (net.client && G.items[m.i] && !G.items[m.i].done) collectItem(G.items[m.i], true); });
+net.onMsg('stage', (m) => { if (!net.client || !G.level) return; while (G.stageIdx < m.idx && (G.state === 'playing' || G.state === 'paused')) nextStage(); });
+net.onMsg('items', (m) => { if (!net.client) return; for (const i of m.done) { const it = G.items[i]; if (it && !it.done) { it.done = true; if (it.mesh) scene.remove(it.mesh); if (it.extra) scene.remove(it.extra); } } });
+net.onMsg('sync', (m) => { if (!net.host || !G.level) return; net.send({ t: 'items', to: m.from, done: G.items.map((it, i) => (it.done ? i : -1)).filter((i) => i >= 0) }); net.send({ t: 'stage', to: m.from, idx: G.stageIdx }); });
+net.onMsg('start', (m) => { if (net.client) { audio.init(); loadMission(m.idx); } });
+net.onMsg('wipe', () => { if (net.client && G.level) gameOver(); });
+net.onMsg('join', (m) => { if (net.host && G.level && ['playing', 'paused', 'dying'].includes(G.state)) net.send({ t: 'start', to: m.id, idx: G.missionIdx }); if (G.level) toast(`${m.name} se unió`); });
+net.onMsg('leave', (m) => { if (m.peer?.av) { scene.remove(m.peer.av.s.root, m.peer.av.light, m.peer.av.light.target); } if (G.level) toast(`${m.peer?.name || 'Alguien'} se fue`); });
+net.onMsg('host', () => { if (net.host && G.level) { toast('Ahora eres el anfitrión'); G.enemies.forEach((e) => { if (e.net) { e.pos.set(e.net.x, e.net.y, e.net.z); e.yaw = e.net.yaw; } e.state = e.state === 'idle' ? 'hunt' : e.state; }); } });
+net.onMsg('roster', () => renderRoster());
+net.onMsg('close', () => { toast('Conexión perdida con el servidor'); renderRoster(); });
+function renderRoster() {
+  const st = $('coop-status'), list = $('coop-list');
+  if (!st) return;
+  if (!net.on) { st.textContent = 'Sin conexión'; list.innerHTML = ''; $('btn-coop-missions').classList.add('hidden'); $('btn-coop-connect').textContent = 'Conectar'; return; }
+  st.textContent = net.host ? 'Conectado — eres el ANFITRIÓN (tú eliges la misión)' : 'Conectado — esperando al anfitrión';
+  const all = [{ id: net.id, name: net.name + ' (tú)' }, ...net.peers.values()];
+  list.innerHTML = all.map((p) => `<div class="pl">${p.id === net.hostId ? '★ ' : '• '}${p.name.replace(/[<>&]/g, '')}</div>`).join('');
+  $('btn-coop-missions').classList.toggle('hidden', !net.host);
+  $('btn-coop-connect').textContent = 'Desconectar';
+}
+
+// ------------------------------------------------------------ Controles táctiles (celular / app Android)
+const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+if (isTouch) {
+  document.body.classList.add('touch');
+  G.pointerFallback = true;
+  if (!localStorage.getItem('nocturno_settings')) settings.quality = 'low';
+  const T = $('touch'), joy = $('joy'), knob = $('joy-knob');
+  let joyId = null, jx = 0, jy = 0, lookId = null, lx = 0, ly = 0, atkLook = null;
+  const R = 62;
+  const setMove = (dx, dy) => {
+    const m = Math.min(1, Math.hypot(dx, dy) / R), a = Math.atan2(dy, dx);
+    const nx = Math.cos(a) * m, ny = Math.sin(a) * m;
+    keys.KeyW = ny < -0.3; keys.KeyS = ny > 0.3; keys.KeyA = nx < -0.3; keys.KeyD = nx > 0.3;
+    keys.ShiftLeft = m > 0.92 && ny < -0.6; // empujar al borde = correr
+    knob.style.transform = `translate(${nx * R}px, ${ny * R}px)`;
+    joy.classList.toggle('run', keys.ShiftLeft);
+  };
+  const look = (dx, dy) => { const s = 0.0055 * settings.sens; player.yaw -= dx * s; player.pitch = clamp(player.pitch - dy * s, -1.45, 1.45); };
+  T.addEventListener('touchstart', (e) => {
+    if (G.state !== 'playing') return;
+    for (const t of e.changedTouches) {
+      const b = t.target.closest('[data-k]');
+      if (b) {
+        const k = b.dataset.k; b.classList.add('on');
+        if (k === 'atk') { mouseDown = true; atkLook = { id: t.identifier, x: t.clientX, y: t.clientY }; }
+        else if (k === 'use') { keys.KeyE = true; ePressed = true; }
+        else if (k === 'light') { player.flash = !player.flash; audio.click(); }
+        else if (k === 'crouch') { keys.KeyC = !keys.KeyC; b.classList.toggle('lock', keys.KeyC); }
+        else if (k === 'jump') keys.Space = true;
+        else if (k === 'view') player.view = player.view === 'fps' ? 'tps' : 'fps';
+        else if (k === 'pause') pause();
+        continue;
+      }
+      if (t.clientX < innerWidth * 0.42 && joyId === null) {
+        joyId = t.identifier; jx = t.clientX; jy = t.clientY;
+        joy.style.left = `${jx - 70}px`; joy.style.top = `${jy - 70}px`; joy.classList.add('act');
+      } else if (lookId === null) { lookId = t.identifier; lx = t.clientX; ly = t.clientY; }
+    }
+    e.preventDefault();
+  }, { passive: false });
+  T.addEventListener('touchmove', (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyId) setMove(t.clientX - jx, t.clientY - jy);
+      else if (t.identifier === lookId) { look(t.clientX - lx, t.clientY - ly); lx = t.clientX; ly = t.clientY; }
+      else if (atkLook && t.identifier === atkLook.id) { look(t.clientX - atkLook.x, t.clientY - atkLook.y); atkLook.x = t.clientX; atkLook.y = t.clientY; }
+    }
+    e.preventDefault();
+  }, { passive: false });
+  const end = (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyId) { joyId = null; setMove(0, 0); joy.classList.remove('act'); }
+      if (t.identifier === lookId) lookId = null;
+      if (atkLook && t.identifier === atkLook.id) { atkLook = null; mouseDown = false; }
+      const b = t.target.closest && t.target.closest('[data-k]');
+      if (b) { b.classList.remove('on'); if (b.dataset.k === 'use') keys.KeyE = false; if (b.dataset.k === 'jump') keys.Space = false; }
+    }
+  };
+  T.addEventListener('touchend', end); T.addEventListener('touchcancel', end);
+  // pantalla completa y horizontal al tocar cualquier botón de menú
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('button')) return;
+    const de = document.documentElement;
+    if (!document.fullscreenElement && de.requestFullscreen) de.requestFullscreen({ navigationUI: 'hide' }).then(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {});
+  }, true);
+}
+
 // ------------------------------------------------------------ Pantallas y menús
-const screens = ['warning', 'menu', 'missions', 'settings', 'loading', 'briefing', 'pause', 'dead', 'win', 'controls'];
+const screens = ['warning', 'menu', 'missions', 'settings', 'loading', 'briefing', 'pause', 'dead', 'win', 'controls', 'coop'];
 function showScreen(id) { screens.forEach((s) => $(s).classList.toggle('hidden', s !== id)); }
 function hideScreens() { screens.forEach((s) => $(s).classList.add('hidden')); }
 function pause() {
@@ -1159,12 +1579,14 @@ function winMission() {
 }
 function buildMissionList() {
   const list = $('mission-list'); list.innerHTML = '';
+  if (net.client) { list.innerHTML = '<div class="panel">Conectado. Esperando a que el anfitrión elija la misión...</div>'; return; }
   MISSIONS.forEach((m, i) => {
     const b = document.createElement('button'); b.className = 'mission';
-    const locked = i > progress;
+    const locked = i > progress && !net.on;
     b.innerHTML = `<span class="mt">${m.title}</span><span class="mp">${m.place} · ${m.time}</span>${i < progress ? '<span class="done">✔ COMPLETADA</span>' : locked ? '<span class="lock">BLOQUEADA</span>' : ''}`;
     b.disabled = locked;
-    b.onclick = () => { audio.init(); loadMission(i); };
+    b.disabled = locked && !net.on;
+    b.onclick = () => { audio.init(); if (net.client) return; if (net.host) net.send({ t: 'start', idx: i }); loadMission(i); };
     list.appendChild(b);
   });
 }
@@ -1184,6 +1606,21 @@ $('btn-accept').onclick = () => { audio.init(); showScreen('menu'); };
 $('btn-play').onclick = () => { audio.init(); buildMissionList(); showScreen('missions'); };
 $('btn-settings').onclick = () => { settingsBack = 'menu'; showScreen('settings'); };
 $('btn-controls').onclick = () => showScreen('controls');
+$('btn-coop').onclick = () => {
+  audio.init();
+  $('coop-name').value = $('coop-name').value || localStorage.getItem('nocturno_name') || `Jugador${Math.floor(Math.random() * 90 + 10)}`;
+  if (!$('coop-addr').value) $('coop-addr').value = localStorage.getItem('nocturno_server') || (location.protocol === 'http:' && location.port ? location.host : '');
+  renderRoster(); showScreen('coop');
+};
+$('btn-coop-connect').onclick = async () => {
+  if (net.on) { net.disconnect(); renderRoster(); return; }
+  const name = $('coop-name').value.trim() || 'Jugador', addr = $('coop-addr').value.trim();
+  if (!addr) { $('coop-status').textContent = 'Escribe la dirección del servidor (ej. 192.168.1.10:8080)'; return; }
+  localStorage.setItem('nocturno_name', name); localStorage.setItem('nocturno_server', addr);
+  $('coop-status').textContent = 'Conectando...';
+  try { await net.connect(addr, name); renderRoster(); } catch (e) { $('coop-status').textContent = `${e.message}. Revisa que el servidor esté abierto y que estén en la misma Wi-Fi.`; }
+};
+$('btn-coop-missions').onclick = () => { buildMissionList(); showScreen('missions'); };
 document.querySelectorAll('.back').forEach((b) => (b.onclick = () => showScreen(b.dataset.to === 'auto' ? settingsBack : b.dataset.to)));
 $('btn-start').onclick = () => startMission();
 $('btn-resume').onclick = () => resume();
@@ -1198,4 +1635,4 @@ drawScareFace($('facecv'));
 showScreen('warning');
 
 // Gancho de depuración para pruebas automatizadas
-window.__nocturno = { G, player, loadMission, startMission, scare, settings, camera, renderer };
+window.__nocturno = { Enemy, G, player, loadMission, startMission, scare, settings, camera, renderer, THREE, net, get scene() { return scene; } };

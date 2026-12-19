@@ -196,6 +196,112 @@ export class Sound {
     n.connect(f).connect(this.env(t, 0.05, 0.4, 0.15)).connect(this.dest(pos));
   }
 
+  // ---------------- Voces de leyenda ----------------
+  // Lamento de la Llorona: "¡aaay!" que sube y se quiebra en un descenso sollozante
+  wail(pos, vol = 1, far = false) {
+    if (!this.ctx) return;
+    const t = this.t, d = 2.8 + Math.random() * 0.8;
+    const out = far ? this.revSend : this.dest(pos);
+    const g = this.ctx.createGain(); g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.55 * vol, t + 0.25); g.gain.setValueAtTime(0.5 * vol, t + d * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    const f0 = 560 + Math.random() * 80;
+    [['triangle', 1, 1], ['sawtooth', 1.006, 0.25]].forEach(([type, k, lv]) => {
+      const o = this.osc(type, f0 * k, t, d);
+      o.frequency.linearRampToValueAtTime(f0 * 1.25 * k, t + 0.35);
+      o.frequency.linearRampToValueAtTime(f0 * 1.1 * k, t + d * 0.45);
+      o.frequency.exponentialRampToValueAtTime(f0 * 0.55 * k, t + d);
+      const l = this.osc('sine', 5.5, t, d), lg = this.ctx.createGain(); lg.gain.value = 16; l.connect(lg).connect(o.frequency);
+      const sob = this.osc('sine', 3.2, t, d), sg = this.ctx.createGain(); sg.gain.value = 0.35; // sollozo: temblor de amplitud
+      const ag = this.ctx.createGain(); ag.gain.value = lv; sob.connect(sg).connect(ag.gain);
+      [[850, 5, 1], [1250, 6, 0.7], [2800, 8, 0.2]].forEach(([f, q, kk]) => { const b = this.filt('bandpass', f, q), kg = this.ctx.createGain(); kg.gain.value = kk * 2.5; o.connect(b).connect(kg).connect(ag); });
+      ag.connect(g);
+    });
+    const n = this.noise(this.white, t, d); n.connect(this.filt('bandpass', 2600, 2)).connect(this.env(t, 0.3, 0.06, d)).connect(g);
+    if (far) { const lp = this.filt('lowpass', 900); g.connect(lp).connect(out); } else g.connect(out);
+  }
+  growl(pos, vol = 1) {
+    if (!this.ctx) return;
+    const t = this.t, d = 1.2 + Math.random() * 0.8, out = this.dest(pos);
+    const o = this.osc('sawtooth', 52 + Math.random() * 20, t, d);
+    const am = this.ctx.createGain(); am.gain.value = 0.5;
+    const l = this.osc('square', 16 + Math.random() * 6, t, d), lg = this.ctx.createGain(); lg.gain.value = 0.45; l.connect(lg).connect(am.gain);
+    o.connect(this.filt('lowpass', 420, 3)).connect(am).connect(this.env(t, 0.2, 0.9 * vol, d)).connect(out);
+    const n = this.noise(this.brown, t, d); n.connect(this.filt('bandpass', 300, 2)).connect(this.env(t, 0.2, 0.5 * vol, d)).connect(out);
+  }
+  howl(pos) {
+    if (!this.ctx) return;
+    const t = this.t, d = 3, out = this.dest(pos);
+    const o = this.osc('sine', 280, t, d);
+    o.frequency.linearRampToValueAtTime(520, t + 0.8); o.frequency.linearRampToValueAtTime(470, t + 2); o.frequency.exponentialRampToValueAtTime(300, t + d);
+    const l = this.osc('sine', 6, t, d), lg = this.ctx.createGain(); lg.gain.value = 9; l.connect(lg).connect(o.frequency);
+    const o2 = this.osc("triangle", 283, t, d); o2.frequency.linearRampToValueAtTime(525, t + 0.8);
+    const g = this.env(t, 0.5, 0.45, d - 0.5); o.connect(g); o2.connect(this.filt('bandpass', 900, 3)).connect(g); g.connect(out); g.connect(this.revSend);
+  }
+  bark(pos) {
+    if (!this.ctx) return;
+    const t0 = this.t, out = this.dest(pos);
+    for (const dt of [0, 0.22]) {
+      const t = t0 + dt;
+      const o = this.osc('sawtooth', 240, t, 0.2); o.frequency.exponentialRampToValueAtTime(120, t + 0.16);
+      o.connect(this.filt('bandpass', 700, 2)).connect(this.env(t, 0.005, 0.8, 0.15)).connect(out);
+      const n = this.noise(this.white, t, 0.2); n.connect(this.filt('bandpass', 1200, 1.5)).connect(this.env(t, 0.004, 0.5, 0.12)).connect(out);
+    }
+  }
+  chain(pos) {
+    if (!this.ctx) return;
+    const t0 = this.t, out = this.dest(pos);
+    for (let i = 0; i < 3; i++) {
+      const t = t0 + i * (0.07 + Math.random() * 0.08);
+      [1850, 2730, 4110, 5600].forEach((f, k) => { const o = this.osc('sine', f * (0.95 + Math.random() * 0.1), t, 0.4); o.connect(this.env(t, 0.001, 0.08 / (k + 1), 0.3)).connect(out); });
+    }
+  }
+  // el Sombrerón: rasgueo desafinado de guitarra en la oscuridad
+  guitar(pos, vol = 1) {
+    if (!this.ctx) return;
+    const t0 = this.t, out = this.dest(pos);
+    const chord = [[82, 123, 165, 196, 247, 330], [87, 131, 175, 208, 262, 349], [73, 110, 147, 185, 220, 294]][Math.floor(Math.random() * 3)];
+    chord.forEach((f, i) => {
+      const t = t0 + i * 0.028, d = 1.6;
+      for (const [type, k, g] of [['sawtooth', 1, 0.05], ['triangle', 2.003, 0.04]]) {
+        const o = this.osc(type, f * k * (1 + (Math.random() - 0.5) * 0.012), t, d);
+        o.connect(this.filt('lowpass', 1800, 1)).connect(this.env(t, 0.003, g * vol, d)).connect(out);
+      }
+    });
+  }
+  laugh(pos) { // risita aguda y entrecortada
+    if (!this.ctx) return;
+    const t0 = this.t, out = this.dest(pos);
+    for (let i = 0; i < 6; i++) {
+      const t = t0 + i * 0.13, o = this.osc('sawtooth', 520 - i * 25, t, 0.1);
+      o.frequency.linearRampToValueAtTime(380 - i * 20, t + 0.1);
+      o.connect(this.filt('bandpass', 1100, 4)).connect(this.env(t, 0.01, 0.18, 0.09)).connect(out);
+    }
+  }
+  clicks(pos) {
+    if (!this.ctx) return;
+    const t0 = this.t, out = this.dest(pos);
+    for (let i = 0; i < 9; i++) {
+      const t = t0 + i * 0.055 + Math.random() * 0.01;
+      const n = this.noise(this.white, t, 0.03); n.connect(this.filt('bandpass', 3200, 9)).connect(this.env(t, 0.001, 0.4, 0.015)).connect(out);
+    }
+  }
+  screech(pos, vol = 1) {
+    if (!this.ctx) return;
+    const t = this.t, d = 0.7, out = this.dest(pos);
+    const o = this.osc('sawtooth', 900, t, d);
+    o.frequency.linearRampToValueAtTime(1700, t + 0.12); o.frequency.exponentialRampToValueAtTime(650, t + d);
+    const l = this.osc('sine', 27, t, d), lg = this.ctx.createGain(); lg.gain.value = 90; l.connect(lg).connect(o.frequency);
+    o.connect(this.filt('bandpass', 2100, 2)).connect(this.env(t, 0.01, 0.7 * vol, d)).connect(out);
+    const n = this.noise(this.white, t, d); n.connect(this.filt('highpass', 3000)).connect(this.env(t, 0.01, 0.25 * vol, d * 0.8)).connect(out);
+  }
+  whoosh(pos) {
+    if (!this.ctx) return;
+    const t = this.t, out = this.dest(pos);
+    const n = this.noise(this.white, t, 0.6), f = this.filt('bandpass', 300, 1.5);
+    f.frequency.setValueAtTime(250, t); f.frequency.exponentialRampToValueAtTime(2400, t + 0.35);
+    n.connect(f).connect(this.env(t, 0.15, 0.6, 0.3)).connect(out);
+  }
+
   // ---------------- Sustos ----------------
   stinger(vol = 1) {
     if (!this.ctx) return;

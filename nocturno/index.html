@@ -2,9 +2,13 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icons/icon-192.png">
 <title>NOCTURNO — Operación Réquiem</title>
-<meta name="claude:search" content="Juego de terror y supervivencia en 3D en primera y tercera persona: un soldado con linterna y armas cumple misiones en un cementerio bajo la lluvia, un hospital abandonado y unas catacumbas. Ambiente oscuro, criaturas que te persiguen, apariciones y sustos con sonido 3D. Survival horror, shooter táctico nocturno.">
+<meta name="claude:search" content="Juego de terror de supervivencia en 3D (primera y tercera persona) con leyendas latinoamericanas: el Cadejo, la Llorona y el Chupacabras. Armado solo con un machete y la luz del celular, huyes y te refugias en iglesias dentro de un cementerio, un hospital y unas catacumbas. Controles táctiles para celular, app Android y cooperativo por Wi-Fi local.">
 <style>
   :root { --red: #8a0d08; --bone: #d8d2bc; --dim: #8b8676; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -80,6 +84,8 @@
   .bat .b { width: 90px; height: 8px; border: 1px solid #777; padding: 1px; } #bat-bar { height: 100%; background: #cfc9a8; }
   #view-ind { position: absolute; right: 34px; top: 30px; font-size: 11px; letter-spacing: .25em; color: var(--dim); }
   #sanity-warn { position: absolute; left: 50%; top: 18%; transform: translateX(-50%); color: #7080c0; letter-spacing: .5em; font-size: 13px; opacity: 0; }
+  #legend { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); font-family: 'Times New Roman', serif; font-style: italic; font-size: 30px; color: #d8d2c4; opacity: 0; transition: opacity 1.2s; text-shadow: 0 0 18px rgba(255,255,255,.35), 0 0 4px #000; letter-spacing: .08em; white-space: nowrap; }
+  #brief-threats { color: #c0302a; letter-spacing: .15em; font-size: 15px; margin-top: -10px; }
   #toast { position: absolute; left: 50%; top: 66%; transform: translateX(-50%); font-size: 13px; letter-spacing: .3em; color: #c8d0a0; opacity: 0; transition: opacity .3s; }
   .marker { position: absolute; left: 0; top: 0; display: none; }
   .marker i { position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border: 2px solid #e0c070; transform: rotate(45deg); background: rgba(224,192,112,.15); box-shadow: 0 0 8px rgba(224,192,112,.6); }
@@ -87,6 +93,32 @@
   .marker.edge i { border-color: #c0302a; }
   #face { position: fixed; inset: 0; z-index: 20; background: #000; display: flex; align-items: center; justify-content: center; pointer-events: none; }
   #facecv { height: 100vh; filter: contrast(1.4) blur(.6px); }
+
+  /* --- controles táctiles --- */
+  #touch { position: fixed; inset: 0; z-index: 6; display: none; touch-action: none; }
+  body.touch.playing #touch { display: block; }
+  body.touch canvas#c { touch-action: none; }
+  #joy { position: absolute; left: 40px; bottom: 40px; width: 140px; height: 140px; border-radius: 50%; border: 2px solid rgba(200,230,235,.25); background: rgba(0,0,0,.18); opacity: .55; pointer-events: none; }
+  #joy.act { opacity: 1; } #joy.run { border-color: rgba(230,160,80,.7); }
+  #joy-knob { position: absolute; left: 45px; top: 45px; width: 50px; height: 50px; border-radius: 50%; background: rgba(200,230,235,.35); }
+  .tb { position: absolute; width: 64px; height: 64px; border-radius: 50%; border: 2px solid rgba(200,230,235,.35); background: rgba(0,0,0,.3); color: #cfe6ee; font: bold 11px "Courier New", monospace; display: flex; align-items: center; justify-content: center; text-align: center; letter-spacing: .05em; }
+  .tb.on, .tb.lock { background: rgba(140,200,210,.35); }
+  .tb[data-k=atk] { right: 40px; bottom: 50px; width: 96px; height: 96px; font-size: 13px; border-color: rgba(230,120,90,.6); }
+  .tb[data-k=use] { right: 150px; bottom: 40px; } .tb[data-k=jump] { right: 40px; bottom: 160px; }
+  .tb[data-k=crouch] { right: 120px; bottom: 120px; width: 54px; height: 54px; } .tb[data-k=light] { right: 200px; bottom: 120px; width: 54px; height: 54px; }
+  .tb[data-k=view] { right: 30px; top: 70px; width: 48px; height: 48px; } .tb[data-k=pause] { right: 90px; top: 70px; width: 48px; height: 48px; }
+  body.touch #crosshair { opacity: .35 !important; }
+  @media (max-height: 520px) {
+    #obj { top: 10px; left: 12px; max-width: 46vw; padding: 4px 10px; } #obj-text { font-size: 12px; }
+    #stats-l { left: 14px; bottom: auto; top: 70px; width: 150px; } .stat { margin-top: 4px; } .stat span { font-size: 8px; }
+    #stats-r { right: auto; left: 50%; transform: translateX(-50%); bottom: 8px; text-align: center; } #ammo { font-size: 22px; } #ammo small { font-size: 12px; } .bat { justify-content: center; }
+    #subs { bottom: 70px; font-size: 12px; max-width: 70vw; } #legend { font-size: 20px; } #view-ind { display: none; }
+    .screen h1 { font-size: 40px; } .screen h2 { font-size: 22px; } .panel { max-height: 60vh; overflow: auto; font-size: 12px; }
+  }
+  /* --- cooperativo --- */
+  .panel input[type=text] { width: 100%; background: #0b1214; border: 1px solid #3a4a4c; color: var(--bone); font: 15px "Courier New", monospace; padding: 8px; margin-top: 4px; user-select: text; }
+  #coop-status { margin: 10px 0 6px; color: #9fd0d8; letter-spacing: .1em; } #coop-list .pl { padding: 3px 0; }
+  .coop-help { color: var(--dim); font-size: 12px; margin-top: 12px; line-height: 1.5; } .coop-help code { color: #e0c070; }
 </style>
 <script type="importmap">
   { "imports": { "three": "./lib/three.module.min.js", "three/addons/": "./lib/addons/" } }
@@ -105,6 +137,7 @@
   <div id="subs"></div>
   <div id="sanity-warn">TU MENTE SE QUIEBRA</div>
   <div id="toast"></div>
+  <div id="legend"></div>
   <div id="view-ind"></div>
   <div id="stats-l">
     <div class="stat"><span>SALUD</span><div class="b"><div id="hp-bar"></div></div></div>
@@ -115,8 +148,18 @@
     <div id="wname"></div>
     <div id="ammo"></div>
     <div id="reload-hint"></div>
-    <div class="bat">LINTERNA [F] <div class="b"><div id="bat-bar"></div></div></div>
+    <div class="bat">CELULAR [F] <div class="b"><div id="bat-bar"></div></div></div>
   </div>
+</div>
+<div id="touch">
+  <div id="joy"><div id="joy-knob"></div></div>
+  <div class="tb" data-k="atk">MACHETE</div>
+  <div class="tb" data-k="use">USAR</div>
+  <div class="tb" data-k="jump">SALTAR</div>
+  <div class="tb" data-k="crouch">AGACH.</div>
+  <div class="tb" data-k="light">LUZ</div>
+  <div class="tb" data-k="view">1ª/3ª</div>
+  <div class="tb" data-k="pause">II</div>
 </div>
 <div id="face" class="hidden"><canvas id="facecv"></canvas></div>
 
@@ -134,9 +177,10 @@
 <div id="menu" class="screen solid hidden">
   <h1 class="title">NOCTURNO</h1>
   <div class="subtitle">OPERACIÓN RÉQUIEM</div>
-  <div class="tag">San Judas guardó silencio hace tres noches. Las comunicaciones del escuadrón Bravo terminaron con un solo grito. Eres lo que queda.</div>
+  <div class="tag">San Judas guardó silencio hace tres noches. Solo llevas un machete y la luz de tu celular. Cuando escuches cadenas o llanto... corre a la iglesia.</div>
   <div class="menu-btns">
     <button id="btn-play">Campaña</button>
+    <button id="btn-coop">Cooperativo (Wi-Fi)</button>
     <button id="btn-settings">Ajustes</button>
     <button id="btn-controls">Controles</button>
   </div>
@@ -165,19 +209,34 @@
   <h2>CONTROLES</h2>
   <div class="panel"><table>
     <tr><td>W A S D</td><td>Moverse</td></tr>
-    <tr><td>Ratón</td><td>Mirar · Clic izquierdo: disparar · Clic derecho: apuntar</td></tr>
-    <tr><td>Shift</td><td>Correr (consume resistencia)</td></tr>
+    <tr><td>Ratón</td><td>Mirar · Clic izquierdo: tajo de machete</td></tr>
+    <tr><td>Shift</td><td>Correr (consume resistencia) — huir es tu mejor arma</td></tr>
     <tr><td>Ctrl / C</td><td>Agacharse (más silencioso)</td></tr>
     <tr><td>Espacio</td><td>Saltar</td></tr>
     <tr><td>V</td><td>Cambiar entre 1ª y 3ª persona</td></tr>
-    <tr><td>F</td><td>Encender / apagar linterna</td></tr>
-    <tr><td>R</td><td>Recargar</td></tr>
-    <tr><td>1 / 2 / Q / Rueda</td><td>Pistola / Escopeta</td></tr>
+    <tr><td>F</td><td>Encender / apagar la luz del celular</td></tr>
     <tr><td>E</td><td>Interactuar (mantener para generadores y altar)</td></tr>
     <tr><td>Esc</td><td>Pausa</td></tr>
+    <tr><td>Celular</td><td>Joystick a la izquierda (empújalo al borde para correr) · desliza a la derecha para mirar · botones MACHETE, USAR, SALTAR, AGACH., LUZ</td></tr>
   </table>
-  <br>La oscuridad drena tu <b>cordura</b>: mantén la linterna encendida y busca baterías. Correr y disparar atrae a las criaturas; agacharte te oculta. Apunta a la cabeza.</div>
+  <br>Solo tienes un <b>machete</b> y la luz del <b>celular</b>: cada tajo cansa, y el Cadejo negro no cae fácil. <b>Corre</b> y refúgiate en las <b>iglesias y capillas</b>: ahí no pueden entrar, recuperas salud y cordura y el celular se recarga poco a poco. En la resistencia final las velas se apagan: ya no hay refugio. La oscuridad drena tu <b>cordura</b>; busca baterías.</div>
   <button class="back" data-to="menu">Volver</button>
+</div>
+
+<div id="coop" class="screen solid hidden">
+  <h2>COOPERATIVO · WI-FI LOCAL</h2>
+  <div class="panel">
+    <label style="display:block">Tu nombre <input id="coop-name" type="text" maxlength="16"></label>
+    <label style="display:block;margin-top:10px">Servidor (IP:puerto) <input id="coop-addr" type="text" placeholder="192.168.1.10:8080" inputmode="url"></label>
+    <div id="coop-status">Sin conexión</div>
+    <div id="coop-list"></div>
+    <div class="coop-help">Uno de ustedes abre el servidor en una PC o laptop conectada a la misma Wi-Fi con <code>node server/server.js</code> (en Android también funciona con Termux). El servidor muestra su dirección, por ejemplo <code>192.168.1.10:8080</code>: escríbela aquí. Los demás también pueden abrir <code>http://esa-dirección</code> directo en el navegador del celular. El primero en conectarse es el anfitrión y elige la misión. Hasta 4 jugadores. Si caes, reapareces en la iglesia más cercana.</div>
+  </div>
+  <div class="menu-btns">
+    <button id="btn-coop-connect">Conectar</button>
+    <button id="btn-coop-missions" class="hidden">Elegir misión</button>
+    <button class="back" data-to="menu">Volver</button>
+  </div>
 </div>
 
 <div id="loading" class="screen solid hidden">
@@ -191,6 +250,8 @@
   <h2 id="brief-title"></h2>
   <div class="meta"><span id="brief-place"></span> · <span id="brief-time"></span></div>
   <div id="brief-text"></div>
+  <div class="meta">AMENAZAS CONOCIDAS</div>
+  <div id="brief-threats"></div>
   <button id="btn-start">Desplegar</button>
   <div class="blink">PULSA ENTER O “DESPLEGAR”</div>
 </div>
@@ -225,5 +286,9 @@
 </div>
 
 <script type="module" src="./js/game.js"></script>
+<script>
+  // modo sin conexión (PWA). En entornos que no permiten service workers simplemente se omite.
+  try { if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/claude|artifact/.test(location.hostname)) navigator.serviceWorker.register('./sw.js').catch(() => {}); } catch (e) {}
+</script>
 </body>
 </html>

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Nocturno</string>
+    <string name="title_activity_main">Nocturno</string>
+    <string name="package_name">com.nocturno.requiem</string>
+    <string name="custom_url_scheme">com.nocturno.requiem</string>
+</resources>

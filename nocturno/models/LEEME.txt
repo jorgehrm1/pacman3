@@ -1,0 +1,15 @@
+MODELOS 3D PROPIOS (.glb)
+=========================
+Exporta cada personaje como glTF binario (.glb) y colócalo en esta carpeta con estos nombres:
+
+  llorona.glb   cadejo.glb   chupacabras.glb   siguanaba.glb   sombreron.glb
+
+El juego los detecta al cargar cada misión y los usa en lugar del modelo procedural.
+- Escala: no importa, el juego ajusta la altura automáticamente.
+- Orientación: el personaje debe mirar hacia +Z (estándar glTF; en Blender exporta con "+Y arriba").
+- Animaciones (opcionales) dentro del .glb, con nombres que contengan:
+  idle · walk · run · attack · death   (o: reposo, caminar, correr, ataque, muerte)
+  Sin animaciones el personaje se mueve con balanceo y giros procedurales.
+- Para celular: menos de ~30 000 triángulos y texturas de 1024 px o 2048 px como máximo por personaje.
+
+Desde Unity/Unreal: exporta a FBX y conviértelo a .glb con Blender (Archivo > Importar FBX > Exportar glTF 2.0).

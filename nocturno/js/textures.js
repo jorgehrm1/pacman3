@@ -410,4 +410,11 @@ export function drawScareFace(canvas) {
   g.fillStyle = mg; g.beginPath(); g.ellipse(450, 680, 110, 190, 0, 0, Math.PI * 2); g.fill();
   g.fillStyle = '#b9b19a';
   for (let k = 0; k < 9; k++) { g.beginPath(); g.moveTo(370 + k * 20, 520); g.lineTo(380 + k * 20, 560 + rnd() * 30); g.lineTo(390 + k * 20, 520); g.fill(); }
+  // cabello negro, mojado, cayendo sobre el rostro (la Llorona)
+  g.strokeStyle = 'rgba(0,0,0,0.92)';
+  for (let i = 0; i < 260; i++) {
+    const side = rnd() < 0.5 ? -1 : 1, x0 = 450 + side * (40 + rnd() * 260) * (rnd() < 0.15 ? 0.4 : 1);
+    g.lineWidth = 2 + rnd() * 5; g.beginPath(); g.moveTo(450 + (x0 - 450) * 0.3, 40);
+    g.bezierCurveTo(x0, 250, x0 + (rnd() - 0.5) * 60, 600, x0 + (rnd() - 0.5) * 80, 900); g.stroke();
+  }
 }

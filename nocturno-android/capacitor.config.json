@@ -1,0 +1,7 @@
+{
+  "appId": "com.nocturno.requiem",
+  "appName": "Nocturno",
+  "webDir": "www",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "android": { "backgroundColor": "#000000", "allowMixedContent": true }
+}

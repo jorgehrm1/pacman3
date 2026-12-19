@@ -1,0 +1,42 @@
+# Compila la app Android de NOCTURNO (APK de depuración) y la deja como artefacto descargable.
+name: NOCTURNO · APK Android
+
+on:
+  push:
+    branches: [claude/busy-fermat-e7sqqi]
+    paths: ['nocturno/**', 'nocturno-android/**', '.github/workflows/android-apk.yml']
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nocturno-android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: nocturno-android/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Dependencias
+        run: npm ci
+      - name: Copiar el juego y sincronizar Capacitor
+        run: npm run sync
+      - name: Compilar APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Renombrar
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk ../Nocturno.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nocturno-APK
+          path: Nocturno.apk
+          retention-days: 30
