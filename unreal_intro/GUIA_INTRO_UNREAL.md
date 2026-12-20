@@ -33,10 +33,10 @@ La intro se arma con tu propio nivel: el pickup "Dios es mi Guía", la terracer�
 | # | Tiempo | Toma | Acción | Diálogo / sonido |
 |---|---|---|---|---|
 | 1 | 0–6 s | General alta, volcán humeante al fondo, neblina | El pickup viene por la terracería, el motor tose y da tirones | Motor ahogándose, grillos, ranchera bajita con estática en el radio |
-| 2 | 6–10 s | Cabina, de cerca | Se apaga el tablero, golpea el timón | **"¡Ala gran puta! ¡Baboseada de carro!"** |
+| 2 | 6–10 s | Cabina, de cerca | Se apaga el tablero, golpea el timón | **"¡Ala gran puta, carro más cerote!"** |
 | 3 | 10–13.5 s | Exterior, cámara baja | Se baja y tira la puerta | Portazo, grava |
 | 4 | 13.5–17.5 s | Motor | Abre el capó; sale el humo con las intermitentes | Clic del capó, siseo de vapor, los grillos se callan |
-| 5 | 17.5–21.5 s | Plano medio | Ve el camino oscuro, resopla | **"Voy a tener que caminar… qué mierda."** |
+| 5 | 17.5–21.5 s | Plano entero | Patea la llanta de cólera y camina hacia la palangana | **"Por culpa de esta mierda voy a tener que volar pata."** — golpe seco de la patada |
 | 6 | 21.5–26 s | Atrás, la palangana | Saca el machete envuelto en un costal | Metal raspando, costal |
 | 7 | 26–29 s | Manos | Saca el celular: **SIN SEÑAL** | **"Púchica… ni señal hay."** — clic de la linterna |
 | 8 | 29–32 s | Subjetiva, a la altura de los ojos | Celular en la izquierda, machete en la derecha, el camino al frente | Viento, aullido lejano → **empieza el juego** |
@@ -53,7 +53,7 @@ Con tu personaje en Humanoid (o retargeteado al Mannequin con **IK Retargeter**)
 | Golpe al timón | *Angry* o *Frustrated* (solo parte superior: usa un *Layered blend* o recórtala) |
 | Bajarse | *Exit Car* o *Getting Out Of Car* (si no está, *Standing Up* más un ajuste) |
 | Abrir el capó | *Opening*, *Lifting* o *Push Up Object* |
-| Resignado | *Disappointed*, *Look Around* |
+| Patear el carro | *Kicking*, *Soccer Kick* o *Angry Kick* |
 | Sacar el machete | *Picking Up* o *Pick Up Object* |
 | Celular | *Texting* o *Looking At Phone* |
 

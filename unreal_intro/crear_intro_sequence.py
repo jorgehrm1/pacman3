@@ -43,16 +43,16 @@ SHOTS = [
      ""),
     # 2. Interior: el conductor, el tablero se apaga, golpea el timón
     ("02_cabina",    6.0, 10.0, (40, -20, 135),     (35, -25, 132),     (-20, -45, 120), 35,
-     "¡Ala gran puta! ¡Baboseada de carro!"),
+     "¡Ala gran puta, carro más cerote!"),
     # 3. Exterior bajo: se baja y tira la puerta
     ("03_puerta",   10.0, 13.5, (80, -320, 40),     (60, -300, 55),     (-10, -90, 110), 28,
      ""),
     # 4. Primer plano del motor: abre el capó, sale el humo con las intermitentes
     ("04_motor",    13.5, 17.5, (330, -60, 160),    (300, -50, 175),    (170, 0, 90),    40,
      ""),
-    # 5. Plano medio: ve el camino oscuro, resopla
-    ("05_resignado",17.5, 21.5, (420, -180, 165),   (400, -170, 165),   (150, -110, 160), 50,
-     "Voy a tener que caminar... qué mierda."),
+    # 5. Plano entero: patea la llanta de cólera y camina hacia la palangana
+    ("05_patada",17.5, 21.5, (420, -180, 165),   (400, -170, 165),   (150, -110, 160), 50,
+     "Por culpa de esta mierda voy a tener que volar pata."),
     # 6. Atrás: la palangana, saca el machete envuelto en costal
     ("06_palangana",21.5, 26.0, (-480, 160, 190),   (-430, 120, 175),   (-230, -20, 90), 35,
      ""),
